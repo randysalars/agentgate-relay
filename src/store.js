@@ -132,7 +132,13 @@ class BaseApprovalStore {
     const redactedArgs = redactValue(rawArgs);
     const redactedReason = redactSecrets(typeof reason === 'string' ? reason : String(reason ?? ''));
     const redactedRules = Array.isArray(matchedRules)
-      ? matchedRules.map((r) => redactSecrets(String(r)))
+      ? matchedRules.map((r) => {
+          if (r && typeof r === 'object') {
+            const label = r.ruleId || r.id || r.pattern || r.reason;
+            return redactSecrets(typeof label === 'string' && label.trim() ? label : JSON.stringify(redactValue(r)));
+          }
+          return redactSecrets(String(r));
+        })
       : [];
 
     const id = generateTicketId();

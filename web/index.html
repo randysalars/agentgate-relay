@@ -257,7 +257,7 @@
               <span class="copy-tip" role="status"></span>
             </span>
           </div>
-          <pre class="code-block" tabindex="0"><code id="proxy-cmd-code">agentgate proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --enable-approvals --approval-webhook https://agentgate-relay.randy-232.workers.dev/v1/approvals</code></pre>
+          <pre class="code-block" tabindex="0"><code id="proxy-cmd-code">agentgate proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --enable-approvals --approval-webhook https://agentgate-relay.randy-232.workers.dev/v1/approvals --approval-webhook-token-env RELAY_API_TOKEN</code></pre>
           <p class="field-hint">
             Any MCP tool matching <code>require_approval</code> returns JSON-RPC <code>-32005</code> with an approval ticket ID while dispatching a redacted Slack Block Kit card.
           </p>
