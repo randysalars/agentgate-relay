@@ -6,8 +6,8 @@
   // to route commercial plans directly to hosted checkout.
   const SAAS_CHECKOUT_LINKS = {
     selfHost: 'https://github.com/randysalars/agentgate-relay',
-    team: 'https://github.com/randysalars/agentgate-relay/issues/new',
-    org: 'https://github.com/randysalars/agentgate-relay/issues/new',
+    team: 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f',
+    org: 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g',
   };
 
   const TTL_SECONDS = 300;
@@ -197,6 +197,7 @@
       {
         el: teamLink,
         url: SAAS_CHECKOUT_LINKS.team,
+        directLabel: 'Subscribe Team Plan ($49/mo)',
         title: 'Hosted AgentGate Relay — Team ($49/mo) Early Access',
         body: [
           'Plan: Hosted Relay — Team ($49/month, up to 10,000 HITL approval tickets/mo)',
@@ -207,6 +208,7 @@
       {
         el: orgLink,
         url: SAAS_CHECKOUT_LINKS.org,
+        directLabel: 'Subscribe Org Plan ($199/mo)',
         title: 'Hosted AgentGate Relay — Org ($199/mo) Early Access',
         body: [
           'Plan: Hosted Relay — Org ($199/month, up to 100,000 HITL approval tickets/mo)',
@@ -225,6 +227,9 @@
         item.el.href = parsed.toString();
       } else {
         item.el.href = item.url;
+        if (item.directLabel) {
+          item.el.textContent = item.directLabel;
+        }
       }
     }
   }
