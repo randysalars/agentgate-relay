@@ -1,0 +1,66 @@
+# agentgate-relay
+
+Zero-dependency Cloudflare Workers Human-in-the-Loop (HITL) Approval Relay for [`agentgate-cli`](https://github.com/randysalars/agentgate-cli).
+
+Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive approvals with single-use cryptographic execution tickets, strict multi-tenant isolation, automatic secret redaction, and a SHA-256 hash-chained audit ledger.
+
+## Live Demo
+
+- **Interactive Slack HITL Approval Simulator (Zero-Data-Leaving-Browser):** `https://agentgate-relay.randy-232.workers.dev`
+- **Part of the Agent-Ops Suite:** [`agentops-kit`](https://github.com/randysalars/agentops-kit) | [`agentgate-cli`](https://github.com/randysalars/agentgate-cli) | [`swarmtrace-cli`](https://github.com/randysalars/swarmtrace-cli) | [`mcpcheck-cli`](https://github.com/randysalars/mcpcheck-cli)
+
+## Security Architecture
+
+- **Fail-Closed Auth:** All `/v1/*` routes reject unconfigured deployments with HTTP `503` and invalid Bearer credentials with constant-time HTTP `401`.
+- **Multi-Tenant Isolation:** Configure single-tenant (`RELAY_API_TOKEN`) or multi-tenant (`RELAY_TENANT_TOKENS` JSON map). Every ticket and ledger record is strictly scoped to the authenticated `tenantId`.
+- **Slack HMAC-SHA256 + Action Binding + Replay Guard:** `/v1/slack/interactions` verifies `X-Slack-Signature` (`v0=...`) using Web Crypto HMAC-SHA256, enforces a 300-second `X-Slack-Request-Timestamp` replay window, validates a server-signed HMAC action tag bound to `(tenantId, ticketId)`, and supports optional per-tenant workspace pinning (`SLACK_TENANT_TEAM_MAP`) and per-tenant webhooks (`SLACK_TENANT_WEBHOOKS`).
+- **Single-Use Canonical Execution Tickets:** Consuming an approved ticket requires an exact canonical JSON SHA-256 match on `{ toolName, args }`. Replays fail with HTTP `409`; argument tampering fails with HTTP `403`.
+- **Automatic Secret Redaction:** Sensitive keys (`apiKey`, `secret`, `password`, `authorization`, private key blocks, URI credentials, bearer values) are scrubbed before storage or webhook dispatch.
+- **Abuse Guards:** 128 KiB request body cap (HTTP `413`), pre-auth IP and per-tenant fixed-window rate limits (HTTP `429` with `Retry-After`), HTTPS-only webhook validation blocking loopback and private IP ranges, and safe non-leaking HTTP `500` responses.
+- **Zero External Runtime Dependencies:** Built strictly on Web Standards APIs (`fetch`, `crypto.subtle`, `URL`, `URLSearchParams`) for Cloudflare Workers and Node.js `>=20`.
+
+## API Reference
+
+| Method | Route | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Public | Liveness check (`status`, `service`, `version`) |
+| `POST` | `/v1/approvals` | Bearer | Create a pending approval ticket and optionally post a Slack Block Kit card |
+| `GET` | `/v1/approvals` | Bearer | List tenant approval tickets (optional `?status=pending\|approved\|denied\|consumed\|expired`) |
+| `GET` | `/v1/approvals/:id` | Bearer | Fetch one tenant approval ticket |
+| `POST` | `/v1/approvals/:id/approve` | Bearer | Approve a pending ticket |
+| `POST` | `/v1/approvals/:id/deny` | Bearer | Deny a pending ticket |
+| `POST` | `/v1/approvals/:id/consume` | Bearer | Consume an approved ticket once with exact `{ toolName, args }` fingerprint verification |
+| `GET` | `/v1/ledger` | Bearer | Retrieve tenant hash-chained audit ledger (`?format=jsonl` for NDJSON export) |
+| `POST` | `/v1/slack/interactions` | Slack HMAC | Process Slack Block Kit Approve / Deny button callbacks |
+
+## Self-Host on Cloudflare Workers (MIT Open-Core)
+
+1. Run local tests:
+   ```bash
+   npm run check
+   ```
+2. Create a Workers KV namespace for persistent ticket and ledger storage and bind it as `APPROVALS_KV` in `wrangler.jsonc`:
+   ```bash
+   npx wrangler kv namespace create APPROVALS_KV
+   ```
+3. Set Worker secrets via Wrangler (never commit secrets to git):
+   ```bash
+   npx wrangler secret put RELAY_API_TOKEN
+   npx wrangler secret put SLACK_SIGNING_SECRET
+   npx wrangler secret put SLACK_WEBHOOK_URL
+   ```
+   For multi-tenant workspaces, set `RELAY_TENANT_TOKENS` to a JSON object mapping tenant IDs to Bearer secrets.
+4. Deploy:
+   ```bash
+   npx wrangler deploy
+   ```
+
+## Plans & Support
+
+- **MIT Self-Hosted:** Free open-core codebase. Deploy directly to your own Cloudflare account.
+- **Hosted Team Relay ($49/mo):** Managed Cloudflare Edge relay, KV persistence, Slack Block Kit routing, 30-day hash-chained ledger retention, and email onboarding.
+- **Hosted Org Relay ($199/mo):** Multi-tenant routing, 90-day tamper-evident audit exports, priority onboarding, and custom policy packs.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

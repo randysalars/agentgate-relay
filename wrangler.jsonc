@@ -1,0 +1,11 @@
+{
+  "name": "agentgate-relay",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-06",
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/health", "/v1/*"]
+  }
+}

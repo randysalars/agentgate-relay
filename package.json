@@ -1,0 +1,23 @@
+{
+  "name": "agentgate-relay",
+  "version": "0.1.0",
+  "description": "Zero-dependency Cloudflare Workers Human-in-the-Loop Slack approval relay, multi-tenant approval API, and tamper-evident audit ledger for agentgate-cli.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "ai-agents",
+    "mcp",
+    "slack",
+    "hitl",
+    "approval-workflow",
+    "cloudflare-workers",
+    "security"
+  ]
+}

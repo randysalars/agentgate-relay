@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentGate Relay — One-Click Slack Approvals for Autonomous AI Agents</title>
+  <meta name="description" content="One-click Slack approvals for autonomous AI agents with cryptographic SHA-256 anti-replay, automatic secret redaction, and a tamper-evident audit ledger.">
+  <meta name="theme-color" content="#090E14">
+  <meta property="og:title" content="AgentGate Relay — Slack HITL Approval Relay">
+  <meta property="og:description" content="Simulate Slack Block Kit approvals, single-use SHA-256 anti-replay enforcement, and hash-chained audit ledgers 100% locally.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AgentGate Relay">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23090E14' stroke='%232DD4BF' stroke-width='2'/%3E%3Cpath d='M16 5L25 9.5V16.5C25 21.8 21.1 26.2 16 27.5C10.9 26.2 7 21.8 7 16.5V9.5L16 5Z' fill='%23111822' stroke='%232DD4BF' stroke-width='1.75'/%3E%3Cpath d='M12 16l3 3 5.5-6' fill='none' stroke='%23F59E0B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <path d="M12 2.5L20 6.5V12.5C20 17.4 16.6 21.3 12 22.5C7.4 21.3 4 17.4 4 12.5V6.5L12 2.5Z" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M8.5 12.4L11 14.9L15.8 9.7" stroke="#F59E0B" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>
+          <span class="brand-name">agentgate-relay</span>
+          <span class="brand-subtitle">Slack HITL Approval Relay · Zero-Upload Simulator</span>
+        </span>
+      </a>
+
+      <nav aria-label="Primary navigation and security status" class="header-nav">
+        <span class="guarantee-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>CSP: connect-src 'none'</span>
+        </span>
+        <a class="nav-link" href="#simulator">HITL Simulator</a>
+        <a class="nav-link" href="#quickstart">Quickstart</a>
+        <a class="nav-link" href="#pricing">Plans</a>
+        <a class="nav-link" href="https://agentops-kit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">AgentOps Hub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-layout">
+    <!-- HERO -->
+    <section class="intro-banner" aria-labelledby="hero-title">
+      <div class="intro-copy">
+        <p class="eyebrow">HUMAN-IN-THE-LOOP RUNTIME RELAY · CLOUDFLARE WORKERS + AGENTGATE PROXY</p>
+        <h1 id="hero-title">One-click Slack approvals for autonomous AI agents — with cryptographic anti-replay and zero secret leaks.</h1>
+        <p class="intro-desc">
+          Connect <code>agentgate proxy</code> to your Slack <code>#agent-approvals</code> channel in minutes.
+          Every high-risk tool call is scrubbed for secrets, bound to a single-use SHA-256 parameter fingerprint,
+          enforced within a 300-second replay window, and recorded in a hash-chained JSONL audit ledger.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#simulator">Try Interactive Slack Simulator</a>
+          <a class="btn btn-secondary" href="#pricing">SaaS &amp; Self-Host Plans</a>
+          <a class="btn btn-ghost" href="https://agentops-kit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">AgentOps Kit Hub</a>
+          <a class="btn btn-ghost" href="https://github.com/randysalars/agentgate-relay" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+        </div>
+      </div>
+
+      <dl class="intro-facts">
+        <div class="fact-item">
+          <dt>Parameter Binding</dt>
+          <dd>Single-use <code>SHA-256</code> fingerprint</dd>
+        </div>
+        <div class="fact-item">
+          <dt>Replay Protection</dt>
+          <dd><code>300s</code> TTL + HMAC-SHA256</dd>
+        </div>
+        <div class="fact-item">
+          <dt>Secret Hygiene</dt>
+          <dd>Redacted before Slack &amp; ledger</dd>
+        </div>
+        <div class="fact-item">
+          <dt>Simulator Isolation</dt>
+          <dd><code>connect-src 'none'</code></dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- ARCHITECTURE STRIP -->
+    <section class="lifecycle-strip" aria-label="Approval relay lifecycle">
+      <div class="lifecycle-step">
+        <span class="lifecycle-stage tone-amber">01 · INTERCEPT</span>
+        <span>agentgate proxy pauses call (-32005)</span>
+      </div>
+      <div class="lifecycle-step">
+        <span class="lifecycle-stage tone-teal">02 · VERIFY</span>
+        <span>Slack Block Kit 1-click decision</span>
+      </div>
+      <div class="lifecycle-step">
+        <span class="lifecycle-stage tone-blue">03 · CONSUME</span>
+        <span>Single-use SHA-256 + JSONL chain</span>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE CLIENT-SIDE SLACK HITL APPROVAL SIMULATOR -->
+    <section id="simulator" class="section-block" aria-labelledby="simulator-heading">
+      <div class="section-header">
+        <div>
+          <p class="eyebrow">ZERO-UPLOAD CLIENT-SIDE SIMULATOR · REAL SHA-256 + SECRET REDACTION</p>
+          <h2 id="simulator-heading">Interactive Slack HITL Approval Simulator</h2>
+          <p class="section-sub">
+            Trigger a realistic autonomous agent mutation on the left, review the redacted Slack Block Kit ticket on the right,
+            approve or deny it live, and test single-use replay blocking (<code>409</code>) and parameter tamper detection (<code>403</code>) locally under <code>connect-src 'none'</code>.
+          </p>
+        </div>
+        <button type="button" id="btn-reset-sim" class="btn btn-ghost btn-sm">Reset Simulator</button>
+      </div>
+
+      <div class="two-col-grid sim-grid">
+        <!-- LEFT COLUMN: SIMULATED AGENT REQUEST -->
+        <section class="panel-card" aria-labelledby="agent-req-heading">
+          <div class="panel-head">
+            <div>
+              <h3 id="agent-req-heading">Simulated Agent Request</h3>
+              <p class="panel-sub">Select a realistic agent preset or edit the payload before issuing an approval ticket.</p>
+            </div>
+            <span class="stage-badge badge-warn">require_approval</span>
+          </div>
+
+          <div class="preset-group">
+            <span class="field-label">Agent Presets</span>
+            <div class="preset-row" role="group" aria-label="Simulated agent request presets">
+              <button type="button" class="chip-btn" data-preset="git-force" aria-pressed="true">git push --force origin main</button>
+              <button type="button" class="chip-btn" data-preset="railway-down" aria-pressed="false">railway down --environment prod</button>
+              <button type="button" class="chip-btn" data-preset="stripe-refund" aria-pressed="false">stripe.refunds.create ($420.00)</button>
+            </div>
+          </div>
+
+          <div class="form-stack">
+            <div class="input-row-2">
+              <div class="control-item">
+                <label for="sim-agent" class="field-label">Triggering Agent</label>
+                <input id="sim-agent" type="text" class="text-input" spellcheck="false" autocomplete="off" maxlength="64">
+              </div>
+              <div class="control-item">
+                <label for="sim-tool" class="field-label">Tool / Method</label>
+                <input id="sim-tool" type="text" class="text-input mono" spellcheck="false" autocomplete="off" maxlength="80">
+              </div>
+            </div>
+
+            <div class="control-item">
+              <div class="control-label-row">
+                <label for="sim-args" class="field-label">Raw Tool Arguments / Env Payload</label>
+                <span class="mono-meta">Secrets scrubbed prior to Slack dispatch</span>
+              </div>
+              <textarea id="sim-args" class="code-textarea" rows="5" spellcheck="false"></textarea>
+            </div>
+
+            <div class="control-item">
+              <label for="sim-reason" class="field-label">Firewall Rule Reason</label>
+              <input id="sim-reason" type="text" class="text-input" spellcheck="false" autocomplete="off" maxlength="120">
+            </div>
+
+            <div class="sim-trigger-bar">
+              <button type="button" id="btn-trigger-ticket" class="btn btn-primary">Trigger AgentGate Approval Ticket</button>
+              <span id="sim-trigger-status" class="mono-meta" role="status" aria-live="polite">Ready to mint ticket</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT COLUMN: SIMULATED SLACK #agent-approvals CHANNEL -->
+        <section class="panel-card slack-panel" aria-labelledby="slack-channel-heading">
+          <div class="panel-head">
+            <div>
+              <h3 id="slack-channel-heading">Simulated Slack <code>#agent-approvals</code> Channel</h3>
+              <p class="panel-sub">Redacted Block Kit payload with SHA-256 fingerprint prefix and 5-minute TTL.</p>
+            </div>
+            <span id="slack-ttl-pill" class="ttl-pill">TTL 05:00</span>
+          </div>
+
+          <div class="slack-thread" id="slack-card-host" aria-live="polite">
+            <!-- Populated safely via DOM APIs in app.js -->
+          </div>
+
+          <div class="replay-box" aria-labelledby="replay-heading">
+            <div class="replay-head">
+              <h4 id="replay-heading">Proxy Enforcement &amp; Anti-Replay Verification</h4>
+              <span class="mono-meta" id="consume-counter">Consumes: 0 / 1</span>
+            </div>
+            <div class="replay-actions">
+              <button type="button" id="btn-test-consume" class="btn btn-secondary btn-sm" disabled>Test Single-Use Consume</button>
+              <button type="button" id="btn-test-tamper" class="btn btn-secondary btn-sm" disabled>Test Parameter Tamper</button>
+            </div>
+            <div id="replay-verdict" class="verdict-banner verdict-neutral" role="status" aria-live="polite">
+              Approve the Slack ticket above to unlock single-use consume (200 -&gt; 409) and tamper (403) checks.
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- LIVE TAMPER-EVIDENT AUDIT LEDGER -->
+      <section class="panel-card ledger-panel" aria-labelledby="ledger-heading">
+        <div class="panel-head">
+          <div>
+            <h3 id="ledger-heading">Tamper-Evident Audit Ledger (SHA-256 Hash-Chained JSONL)</h3>
+            <p class="panel-sub">Every ticket creation, Slack decision, consume, replay block, and tamper block links to the previous entry hash starting from <code>GENESIS</code>.</p>
+          </div>
+          <div class="ledger-actions">
+            <button type="button" id="btn-verify-ledger" class="btn btn-secondary btn-sm">Verify Ledger Chain</button>
+            <span class="copy-wrap">
+              <button type="button" id="btn-copy-ledger" class="btn btn-ghost btn-sm copy-btn">Copy JSONL</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+        </div>
+
+        <p id="ledger-verify-status" class="ledger-status" role="status" aria-live="polite">Chain ready — awaiting verified actions.</p>
+
+        <div class="ledger-table-wrap">
+          <table class="ledger-table">
+            <caption class="visually-hidden">Hash-chained approval audit ledger entries</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Event</th>
+                <th scope="col">Ticket</th>
+                <th scope="col">Tool &amp; Redacted Args</th>
+                <th scope="col">Fingerprint</th>
+                <th scope="col">Prev -&gt; Entry Hash</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- SELF-HOST QUICKSTART STRIP -->
+    <section id="quickstart" class="section-block" aria-labelledby="quickstart-heading">
+      <div class="section-header">
+        <div>
+          <p class="eyebrow">SELF-HOST OR CONNECT IN 3 COMMANDS · ZERO RUNTIME DEPENDENCIES</p>
+          <h2 id="quickstart-heading"><code>agentgate proxy</code> + Cloudflare Worker Self-Host Quickstart</h2>
+          <p class="section-sub">
+            Deploy the MIT-licensed Cloudflare Worker to your own account or point <code>agentgate proxy</code> at the hosted relay webhook.
+          </p>
+        </div>
+      </div>
+
+      <div class="quickstart-grid">
+        <article class="panel-card quickstart-card" aria-labelledby="qs-proxy-title">
+          <div class="panel-head">
+            <div>
+              <span class="pillar-index tone-teal">Step 1 · Local MCP Proxy</span>
+              <h3 id="qs-proxy-title">Start <code>agentgate proxy</code> with Webhook Approvals</h3>
+            </div>
+            <span class="copy-wrap">
+              <button type="button" id="btn-copy-proxy-cmd" class="btn btn-secondary btn-sm copy-btn">Copy Command</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <pre class="code-block" tabindex="0"><code id="proxy-cmd-code">agentgate proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --enable-approvals --approval-webhook https://agentgate-relay.randy-232.workers.dev/v1/approvals</code></pre>
+          <p class="field-hint">
+            Any MCP tool matching <code>require_approval</code> returns JSON-RPC <code>-32005</code> with an approval ticket ID while dispatching a redacted Slack Block Kit card.
+          </p>
+        </article>
+
+        <article class="panel-card quickstart-card" aria-labelledby="qs-worker-title">
+          <div class="panel-head">
+            <div>
+              <span class="pillar-index tone-amber">Step 2 · Worker Secrets</span>
+              <h3 id="qs-worker-title">Provision Relay &amp; Slack HMAC Secrets</h3>
+            </div>
+            <span class="copy-wrap">
+              <button type="button" id="btn-copy-wrangler-cmd" class="btn btn-secondary btn-sm copy-btn">Copy Commands</button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <pre class="code-block" tabindex="0"><code id="wrangler-cmd-code">wrangler secret put RELAY_API_TOKEN
+wrangler secret put SLACK_SIGNING_SECRET</code></pre>
+          <p class="field-hint">
+            Verified via constant-time HMAC-SHA256 with a 300-second replay window, 128 KiB payload cap, and strict per-tenant KV isolation.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- HOSTED SAAS & SELF-HOST PLANS -->
+    <section id="pricing" class="section-block" aria-labelledby="pricing-heading">
+      <div class="section-header">
+        <div>
+          <p class="eyebrow">OPEN-CORE SELF-HOST OR MANAGED RELAY · TRANSPARENT PRICING</p>
+          <h2 id="pricing-heading">Deploy Self-Hosted Free or Onboard to Managed Hosting</h2>
+          <p class="section-sub">
+            Self-Host Free Today · Managed Hosting Onboarding via Early Access.
+          </p>
+        </div>
+      </div>
+
+      <div class="services-grid">
+        <article class="tier-card" aria-labelledby="tier-selfhost">
+          <div class="tier-head">
+            <span class="stage-badge badge-info">Open Source · MIT</span>
+            <h3 id="tier-selfhost">Self-Host Relay</h3>
+            <p class="tier-price">$0 <span class="tier-cadence">/ forever · Your Cloudflare Workers</span></p>
+          </div>
+          <p class="tier-desc">
+            Run the full zero-dependency Cloudflare Worker + KV store inside your own Cloudflare account with zero SaaS lock-in.
+          </p>
+          <ul class="tier-list">
+            <li>MIT-licensed Worker source + <code>agentgate proxy</code> integration</li>
+            <li>Slack Block Kit cards + constant-time HMAC-SHA256 verification</li>
+            <li>Single-use SHA-256 fingerprint anti-replay (300s TTL)</li>
+            <li>Redacted hash-chained JSONL audit ledger export</li>
+          </ul>
+          <div class="tier-cta">
+            <a id="cta-selfhost" class="btn btn-secondary tier-select-btn" href="https://github.com/randysalars/agentgate-relay" target="_blank" rel="noopener noreferrer">Deploy Self-Host (MIT)</a>
+          </div>
+        </article>
+
+        <article class="tier-card tier-featured" aria-labelledby="tier-team">
+          <div class="tier-head">
+            <span class="stage-badge badge-ok">Early Access · Managed</span>
+            <h3 id="tier-team">Hosted Relay — Team</h3>
+            <p class="tier-price">$49 <span class="tier-cadence">/ month · Up to 10,000 tickets/mo</span></p>
+          </div>
+          <p class="tier-desc">
+            Turnkey multi-tenant Slack approval relay with zero Cloudflare or Wrangler maintenance for engineering teams.
+          </p>
+          <ul class="tier-list">
+            <li>Up to 10,000 HITL approval tickets per month</li>
+            <li>3 connected Slack workspaces &amp; role-based channel routing</li>
+            <li>30-day tamper-evident JSONL ledger retention + CSV/JSONL export</li>
+            <li>Managed secret rotation &amp; webhook uptime monitoring</li>
+          </ul>
+          <div class="tier-cta">
+            <a id="cta-team" class="btn btn-primary tier-select-btn" href="https://github.com/randysalars/agentgate-relay/issues/new" target="_blank" rel="noopener noreferrer">Request Team Early Access ($49/mo)</a>
+          </div>
+        </article>
+
+        <article class="tier-card" aria-labelledby="tier-org">
+          <div class="tier-head">
+            <span class="stage-badge badge-warn">Early Access · High Volume</span>
+            <h3 id="tier-org">Hosted Relay — Org</h3>
+            <p class="tier-price">$199 <span class="tier-cadence">/ month · Up to 100,000 tickets/mo</span></p>
+          </div>
+          <p class="tier-desc">
+            Isolated tenant storage, high-throughput swarm concurrency, and long-horizon compliance audit trails for production orgs.
+          </p>
+          <ul class="tier-list">
+            <li>Up to 100,000 HITL approval tickets per month</li>
+            <li>Unlimited Slack channels + dedicated tenant KV namespace isolation</li>
+            <li>90-day SHA-256 hash-chained JSONL audit archive</li>
+            <li>Priority onboarding &amp; custom firewall policy hooks</li>
+          </ul>
+          <div class="tier-cta">
+            <a id="cta-org" class="btn btn-secondary tier-select-btn" href="https://github.com/randysalars/agentgate-relay/issues/new" target="_blank" rel="noopener noreferrer">Request Org Early Access ($199/mo)</a>
+          </div>
+        </article>
+      </div>
+
+      <p class="formula-note">
+        <strong>Self-Host Free Today · Managed Hosting Onboarding via Early Access:</strong>
+        Hosted Team and Org buttons open a pre-filled early-access request (or direct Stripe/Polar checkout once configured in <code>SAAS_CHECKOUT_LINKS</code>).
+        All self-hosted Worker code remains 100% MIT open source.
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-col">
+        <p class="footer-title">Zero Telemetry · Zero Uploads</p>
+        <p class="footer-text">
+          Enforced by HTTP header <code>Content-Security-Policy: connect-src 'none'</code>. All Slack card previews, SHA-256 fingerprints, and audit ledger hashes execute strictly in browser memory.
+        </p>
+      </div>
+      <div class="footer-col">
+        <p class="footer-title">Cryptographic Anti-Replay</p>
+        <p class="footer-text">
+          Server-side Worker enforces constant-time Bearer and Slack HMAC-SHA256 checks, 300-second replay windows, single-use parameter binding, and strict tenant isolation.
+        </p>
+      </div>
+      <div class="footer-col">
+        <p class="footer-title">Agent-Ops Suite</p>
+        <p class="footer-text">
+          <a href="https://agentops-kit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">agentops-kit Hub</a> ·
+          <a href="https://agentgate-audit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">agentgate-audit</a> ·
+          <a href="https://mcpcheck-audit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">mcpcheck-audit</a> ·
+          <a href="https://swarmtrace-audit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">swarmtrace-audit</a> ·
+          <a href="https://github.com/randysalars/agentgate-relay" target="_blank" rel="noopener noreferrer">agentgate-relay</a>
+        </p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

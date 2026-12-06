@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>404 — Route Not Found | AgentGate Relay</title>
+  <meta name="description" content="The requested route was not found on the AgentGate Relay zero-upload Slack HITL approval simulator.">
+  <meta name="theme-color" content="#090E14">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23090E14' stroke='%232DD4BF' stroke-width='2'/%3E%3Cpath d='M16 5L25 9.5V16.5C25 21.8 21.1 26.2 16 27.5C10.9 26.2 7 21.8 7 16.5V9.5L16 5Z' fill='%23111822' stroke='%232DD4BF' stroke-width='1.75'/%3E%3Cpath d='M12 16l3 3 5.5-6' fill='none' stroke='%23F59E0B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <path d="M12 2.5L20 6.5V12.5C20 17.4 16.6 21.3 12 22.5C7.4 21.3 4 17.4 4 12.5V6.5L12 2.5Z" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M8.5 12.4L11 14.9L15.8 9.7" stroke="#F59E0B" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>
+          <span class="brand-name">agentgate-relay</span>
+          <span class="brand-subtitle">Slack HITL Approval Relay · Zero-Upload Simulator</span>
+        </span>
+      </a>
+
+      <nav aria-label="Header status" class="header-nav">
+        <span class="guarantee-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>CSP: connect-src 'none'</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-layout">
+    <section class="notfound-card" aria-labelledby="notfound-title">
+      <p class="eyebrow">HTTP 404 · ROUTE NOT FOUND</p>
+      <h1 id="notfound-title">This AgentGate Relay route does not exist.</h1>
+      <p class="notfound-copy">
+        The static path you requested is not served by <code>agentgate-relay</code>.
+        Return to the main console to test the Slack HITL Approval Simulator, copy the <code>agentgate proxy</code> quickstart commands, or review hosted and self-hosted plans.
+      </p>
+      <div class="notfound-actions">
+        <a class="btn btn-primary" href="/">Return to AgentGate Relay</a>
+        <a class="btn btn-secondary" href="https://agentops-kit.randy-232.workers.dev" target="_blank" rel="noopener noreferrer">Open AgentOps Kit Hub</a>
+        <a class="btn btn-ghost" href="https://github.com/randysalars/agentgate-relay" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-col">
+        <p class="footer-title">Zero-Upload Static Site</p>
+        <p class="footer-text">Enforced by <code>Content-Security-Policy: connect-src 'none'</code>. All Slack approval simulations and SHA-256 ledger hashing run strictly in browser memory.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
