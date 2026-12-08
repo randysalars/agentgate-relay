@@ -451,6 +451,98 @@ export class BaseApprovalStore {
     return { ...updated };
   }
 
+  async updateTenantConfig(tenantId, { slackWebhookUrl, slackTeamId } = {}) {
+    assertValidTenantId(tenantId);
+    const existing = await this.backend.getTenant(tenantId);
+    if (!existing) return null;
+    const updated = {
+      ...existing,
+      ...(slackWebhookUrl !== undefined ? { slackWebhookUrl } : {}),
+      ...(slackTeamId !== undefined ? { slackTeamId } : {}),
+      updatedAt: new Date(this.nowFn()).toISOString(),
+    };
+    await this.backend.putTenant(updated);
+    return { ...updated };
+  }
+
+  async rotateTenantToken(tenantId, newTokenHash) {
+    assertValidTenantId(tenantId);
+    if (typeof newTokenHash !== 'string' || !SHA256_HEX_RE.test(newTokenHash)) {
+      const err = new Error('Invalid tokenHash');
+      err.status = 400;
+      throw err;
+    }
+    const existing = await this.backend.getTenant(tenantId);
+    if (!existing) return null;
+    const updated = {
+      ...existing,
+      tokenHash: newTokenHash,
+      updatedAt: new Date(this.nowFn()).toISOString(),
+    };
+    await this.backend.putTenant(updated);
+    return { ...updated };
+  }
+
+  async storePendingClaim({ sessionId, tenantId, apiToken, plan, monthlyLimit, customerEmail, ttlMs = 86400000 }) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length < 8) {
+      return null;
+    }
+    const nowMs = this.nowFn();
+    const claim = {
+      sessionId: sessionId.trim(),
+      tenantId,
+      apiToken,
+      plan,
+      monthlyLimit,
+      customerEmail: customerEmail ? String(customerEmail).trim().toLowerCase() : null,
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAtMs: nowMs + ttlMs,
+      claimedAt: null,
+    };
+    await this.backend.putClaim(claim);
+    return { sessionId: claim.sessionId, expiresAt: new Date(claim.expiresAtMs).toISOString() };
+  }
+
+  async redeemPendingClaim({ sessionId, email }) {
+    if (typeof sessionId !== 'string' || sessionId.trim().length < 8) {
+      return { ok: false, status: 400, error: 'Invalid sessionId' };
+    }
+    const claim = await this.backend.getClaim(sessionId.trim());
+    if (!claim) {
+      return { ok: false, status: 404, error: 'Onboarding claim not found' };
+    }
+    if (claim.claimedAt || !claim.apiToken) {
+      return { ok: false, status: 410, error: 'Onboarding token has already been claimed' };
+    }
+    const nowMs = this.nowFn();
+    if (Number.isFinite(claim.expiresAtMs) && nowMs > claim.expiresAtMs) {
+      await this.backend.putClaim({ ...claim, apiToken: null, claimedAt: 'expired' });
+      return { ok: false, status: 410, error: 'Onboarding claim expired' };
+    }
+    if (claim.customerEmail) {
+      const presentedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const emailOk = await timingSafeEqualStr(presentedEmail, claim.customerEmail);
+      if (!emailOk) {
+        return { ok: false, status: 403, error: 'Email does not match checkout session' };
+      }
+    }
+
+    const tokenToReturn = claim.apiToken;
+    await this.backend.putClaim({
+      ...claim,
+      apiToken: null,
+      claimedAt: new Date(nowMs).toISOString(),
+    });
+
+    return {
+      ok: true,
+      tenantId: claim.tenantId,
+      apiToken: tokenToReturn,
+      plan: claim.plan,
+      monthlyLimit: claim.monthlyLimit,
+    };
+  }
+
   async claimBillingEvent(eventId) {
     if (typeof eventId !== 'string' || eventId.trim().length === 0) {
       return false;
@@ -506,6 +598,7 @@ class MemoryBackend {
     this.tenantByTokenHash = new Map();
     this.tenantBySubscriptionId = new Map();
     this.billingEvents = new Set();
+    this.claims = new Map();
     this.usageByTenantMonth = new Map();
   }
 
@@ -577,6 +670,15 @@ class MemoryBackend {
     if (this.billingEvents.has(eventId)) return false;
     this.billingEvents.add(eventId);
     return true;
+  }
+
+  async putClaim(claim) {
+    this.claims.set(claim.sessionId, { ...claim });
+  }
+
+  async getClaim(sessionId) {
+    const c = this.claims.get(sessionId);
+    return c ? { ...c } : null;
   }
 
   async getUsage(tenantId, monthKey) {
@@ -692,6 +794,16 @@ class KvBackend {
     if (existing !== null && existing !== undefined) return false;
     await this.kv.put(key, '1', { expirationTtl: 60 * 60 * 24 * 30 });
     return true;
+  }
+
+  async putClaim(claim) {
+    await this.kv.put(`billing:claim:${claim.sessionId}`, JSON.stringify(claim), {
+      expirationTtl: 60 * 60 * 24 * 7,
+    });
+  }
+
+  async getClaim(sessionId) {
+    return this._readJson(`billing:claim:${claim.sessionId}`);
   }
 
   async getUsage(tenantId, monthKey) {

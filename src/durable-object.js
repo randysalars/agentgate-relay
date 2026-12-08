@@ -92,6 +92,15 @@ class DurableObjectStorageBackend {
     return true;
   }
 
+  async putClaim(claim) {
+    await this.storage.put(`billing:claim:${claim.sessionId}`, { ...claim });
+  }
+
+  async getClaim(sessionId) {
+    const val = await this.storage.get(`billing:claim:${sessionId}`);
+    return val ? { ...val } : null;
+  }
+
   async getUsage(tenantId, monthKey) {
     const val = await this.storage.get(`usage:${tenantId}:${monthKey}`);
     const n = Number(val);
@@ -187,6 +196,22 @@ export class TenantApprovalDurableObject {
         case '/update-tenant-status': {
           const record = await this._runSerialized((s) => s.updateTenantStatus(tenantId, body.updates || {}));
           return Response.json({ record }, { status: 200 });
+        }
+        case '/update-tenant-config': {
+          const record = await this._runSerialized((s) => s.updateTenantConfig(tenantId, body.updates || {}));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/rotate-tenant-token': {
+          const record = await this._runSerialized((s) => s.rotateTenantToken(tenantId, body.newTokenHash));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/store-claim': {
+          const claim = await this._runSerialized((s) => s.storePendingClaim(body.claim || {}));
+          return Response.json({ claim }, { status: 201 });
+        }
+        case '/redeem-claim': {
+          const result = await this._runSerialized((s) => s.redeemPendingClaim(body.params || {}));
+          return Response.json(result, { status: 200 });
         }
         case '/claim-billing-event': {
           const claimed = await this._runSerialized((s) => s.claimBillingEvent(body.eventId));
@@ -302,6 +327,25 @@ export class DurableObjectApprovalStore {
   async updateTenantStatus(tenantId, updates = {}) {
     const { record } = await this._callNamed('__registry__', '/update-tenant-status', { tenantId, updates });
     return record;
+  }
+
+  async updateTenantConfig(tenantId, updates = {}) {
+    const { record } = await this._callNamed('__registry__', '/update-tenant-config', { tenantId, updates });
+    return record;
+  }
+
+  async rotateTenantToken(tenantId, newTokenHash) {
+    const { record } = await this._callNamed('__registry__', '/rotate-tenant-token', { tenantId, newTokenHash });
+    return record;
+  }
+
+  async storePendingClaim(claim) {
+    const { claim: saved } = await this._callNamed('__registry__', '/store-claim', { claim });
+    return saved;
+  }
+
+  async redeemPendingClaim(params) {
+    return this._callNamed('__registry__', '/redeem-claim', { params });
   }
 
   async claimBillingEvent(eventId) {

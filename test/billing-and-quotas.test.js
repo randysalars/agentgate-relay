@@ -210,3 +210,155 @@ test('Admin API provisions hashed-only tenant tokens, enforces monthly ticket qu
   );
   assert.equal(afterRevoke.status, 403);
 });
+
+test('Full self-service SaaS lifecycle: Stripe checkout -> single-use claim -> Slack config -> token rotation -> old token invalidated', async () => {
+  const nowMs = 1_750_000_000_000;
+  const nowSec = Math.floor(nowMs / 1000);
+  const stripeSecret = 'whsec_lifecycle_test_999';
+  const outboundCalls = [];
+  const mockFetch = async (url, init) => {
+    outboundCalls.push({ url, body: JSON.parse(init.body) });
+    return new Response('ok', { status: 200 });
+  };
+
+  const ns = createMockDoNamespace();
+  const app = createRelayApp({ fetchImpl: mockFetch, nowFn: () => nowMs });
+  const env = {
+    APPROVALS_DO: ns,
+    STRIPE_WEBHOOK_SECRET: stripeSecret,
+    SLACK_SIGNING_SECRET: 'slack-sign-secret-abc',
+    RESEND_API_KEY: 're_test_synthetic_key',
+    ONBOARDING_FROM_EMAIL: 'onboarding@agentgate.example',
+  };
+
+  // 1. Stripe checkout.session.completed fires -> creates tenant + single-use claim + sends welcome email (without raw token)
+  const checkoutEvt = {
+    id: 'evt_saas_1',
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_live_a1b2c3d4e5f6',
+        customer: 'cus_saas_1',
+        subscription: 'sub_saas_1',
+        amount_total: 4900,
+        customer_details: { email: 'Founder@Acme.io' },
+        metadata: { plan: 'team' },
+      },
+    },
+  };
+  const hookRes = await app.fetch(await makeStripeWebhookRequest(checkoutEvt, stripeSecret, nowSec), env);
+  assert.equal(hookRes.status, 200);
+  const hookBody = await hookRes.json();
+  assert.equal(hookBody.claimReady, true);
+
+  // Welcome email sent via Resend without leaking raw apiToken
+  const resendCall = outboundCalls.find((c) => c.url === 'https://api.resend.com/emails');
+  assert.ok(resendCall, 'Expected optional Resend welcome email');
+  assert.equal(resendCall.body.text.includes('agr_'), false, 'Welcome email must not contain raw API token');
+
+  // 2. Wrong email on /v1/billing/claim -> 403
+  const wrongEmailRes = await app.fetch(
+    new Request('https://relay.example/v1/billing/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'cs_live_a1b2c3d4e5f6', email: 'attacker@evil.io' }),
+    }),
+    env,
+  );
+  assert.equal(wrongEmailRes.status, 403);
+
+  // 3. Matching email (case-insensitive) claims token once -> 200
+  const claimRes = await app.fetch(
+    new Request('https://relay.example/v1/billing/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'cs_live_a1b2c3d4e5f6', email: 'founder@acme.io' }),
+    }),
+    env,
+  );
+  assert.equal(claimRes.status, 200);
+  const claimed = await claimRes.json();
+  assert.equal(claimed.ok, true);
+  assert.equal(claimed.tenantId, hookBody.tenantId);
+  assert.match(claimed.apiToken, /^agr_[a-f0-9]{64}$/);
+
+  // 4. Second claim attempt -> 410 Gone, and raw token wiped from DO storage
+  const replayClaim = await app.fetch(
+    new Request('https://relay.example/v1/billing/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'cs_live_a1b2c3d4e5f6', email: 'founder@acme.io' }),
+    }),
+    env,
+  );
+  assert.equal(replayClaim.status, 410);
+  const registryDump = JSON.stringify(Array.from(ns.backingById.get('__registry__').entries()));
+  assert.equal(registryDump.includes(claimed.apiToken), false, 'Claimed token must be wiped from storage');
+
+  // 5. Tenant configures Slack webhook (rejects non-hooks.slack.com SSRF, accepts valid Slack webhook)
+  const badSlack = await app.fetch(
+    new Request('https://relay.example/v1/tenant/slack', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${claimed.apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slackWebhookUrl: 'https://evil.example/steal' }),
+    }),
+    env,
+  );
+  assert.equal(badSlack.status, 400);
+
+  const okSlack = await app.fetch(
+    new Request('https://relay.example/v1/tenant/slack', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${claimed.apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slackWebhookUrl: 'https://hooks.slack.com/services/T_ACME/B_1/SECRET',
+        slackTeamId: 'T01ACME99',
+      }),
+    }),
+    env,
+  );
+  assert.equal(okSlack.status, 200);
+  assert.equal((await okSlack.json()).slackConfigured, true);
+
+  // Creating a ticket routes directly to the tenant's configured Slack webhook
+  const ticketRes = await app.fetch(
+    new Request('https://relay.example/v1/approvals', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${claimed.apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'prod_deploy', args: { env: 'prod' } }),
+    }),
+    env,
+  );
+  assert.equal(ticketRes.status, 201);
+  assert.ok(outboundCalls.some((c) => c.url === 'https://hooks.slack.com/services/T_ACME/B_1/SECRET'));
+
+  // 6. Self-service token rotation immediately invalidates old token and activates new token
+  const rotRes = await app.fetch(
+    new Request('https://relay.example/v1/tenant/rotate-token', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${claimed.apiToken}` },
+    }),
+    env,
+  );
+  assert.equal(rotRes.status, 200);
+  const rotated = await rotRes.json();
+  assert.match(rotated.apiToken, /^agr_[a-f0-9]{64}$/);
+  assert.notEqual(rotated.apiToken, claimed.apiToken);
+
+  const oldTokRes = await app.fetch(
+    new Request('https://relay.example/v1/usage', {
+      headers: { Authorization: `Bearer ${claimed.apiToken}` },
+    }),
+    env,
+  );
+  assert.equal(oldTokRes.status, 401);
+
+  const newTokRes = await app.fetch(
+    new Request('https://relay.example/v1/usage', {
+      headers: { Authorization: `Bearer ${rotated.apiToken}` },
+    }),
+    env,
+  );
+  assert.equal(newTokRes.status, 200);
+  assert.equal((await newTokRes.json()).ticketsUsed, 1);
+});

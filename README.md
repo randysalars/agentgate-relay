@@ -32,8 +32,11 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
 | `POST` | `/v1/approvals/:id/consume` | Bearer | Consume an approved ticket once with exact `{ toolName, args }` fingerprint verification |
 | `GET` | `/v1/ledger` | Bearer | Retrieve tenant hash-chained audit ledger (`?format=jsonl` for NDJSON export) |
 | `GET` | `/v1/usage` | Bearer | Retrieve current tenant plan and monthly ticket quota usage |
+| `PUT` | `/v1/tenant/slack` | Bearer | Configure tenant Slack webhook (`hooks.slack.com`) and optional workspace `slackTeamId` |
+| `POST` | `/v1/tenant/rotate-token` | Bearer | Rotate tenant API token immediately (invalidates previous token hash) |
 | `POST` | `/v1/slack/interactions` | Slack HMAC | Process Slack Block Kit Approve / Deny button callbacks |
 | `POST` | `/v1/billing/stripe-webhook` | Stripe HMAC | Idempotently provision/suspend tenants from Stripe Checkout & subscription events |
+| `POST` | `/v1/billing/claim` | Session + Email | Single-use post-checkout API token claim (wipes plaintext token immediately after retrieval) |
 | `POST` | `/v1/admin/tenants` | Admin Bearer | Provision a tenant API token (stored as SHA-256 hash only) |
 | `DELETE` | `/v1/admin/tenants/:id` | Admin Bearer | Revoke an active tenant |
 

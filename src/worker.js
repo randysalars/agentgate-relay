@@ -207,7 +207,7 @@ export function createRelayApp({
           return jsonResponse({
             status: 'ok',
             service: 'agentgate-relay',
-            version: '0.1.1',
+            version: '0.2.0',
           });
         }
 
@@ -279,6 +279,13 @@ export function createRelayApp({
             }
 
             const activeStore = resolveStore(env);
+            if (typeof activeStore.getTenant === 'function') {
+              const regTenant = await activeStore.getTenant(tenantId).catch(() => null);
+              if (regTenant?.slackTeamId && (!teamId || teamId !== regTenant.slackTeamId)) {
+                return jsonResponse({ error: 'Slack workspace not authorized for tenant' }, 403);
+              }
+            }
+
             const decisionResult = actionId === 'agentgate_approve'
               ? await activeStore.approveTicket(tenantId, ticketId, {
                   actor,
@@ -351,6 +358,7 @@ export function createRelayApp({
               const { plan, monthlyLimit } = resolvePlanFromStripeObject(dataObj);
               const creds = generateTenantCredentials();
               const tokenHash = await sha256Hex(creds.apiToken);
+              const customerEmail = dataObj.customer_details?.email || dataObj.customer_email || null;
               const tenant = await activeStore.registerTenant({
                 tenantId: creds.tenantId,
                 tokenHash,
@@ -359,8 +367,56 @@ export function createRelayApp({
                 status: 'active',
                 stripeCustomerId: typeof dataObj.customer === 'string' ? dataObj.customer : null,
                 stripeSubscriptionId: typeof dataObj.subscription === 'string' ? dataObj.subscription : null,
-                customerEmail: dataObj.customer_details?.email || dataObj.customer_email || null,
+                customerEmail,
               });
+
+              const checkoutSessionId = typeof dataObj.id === 'string' ? dataObj.id.trim() : '';
+              if (checkoutSessionId && typeof activeStore.storePendingClaim === 'function') {
+                await activeStore.storePendingClaim({
+                  sessionId: checkoutSessionId,
+                  tenantId: tenant.tenantId,
+                  apiToken: creds.apiToken,
+                  plan: tenant.plan,
+                  monthlyLimit: tenant.monthlyLimit,
+                  customerEmail,
+                });
+              }
+
+              // Optional Resend welcome email with onboarding instructions (never sends raw token over email; directs to single-use claim)
+              if (
+                customerEmail &&
+                typeof env?.RESEND_API_KEY === 'string' &&
+                env.RESEND_API_KEY.trim().length > 0 &&
+                typeof env?.ONBOARDING_FROM_EMAIL === 'string' &&
+                env.ONBOARDING_FROM_EMAIL.trim().length > 0 &&
+                typeof fetchImpl === 'function'
+              ) {
+                const emailTask = fetchImpl('https://api.resend.com/emails', {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    from: env.ONBOARDING_FROM_EMAIL.trim(),
+                    to: [customerEmail],
+                    subject: `Your AgentGate Relay (${tenant.plan}) workspace is ready`,
+                    text: [
+                      `Tenant ID: ${tenant.tenantId}`,
+                      `Plan: ${tenant.plan} (${tenant.monthlyLimit.toLocaleString()} tickets/month)`,
+                      checkoutSessionId
+                        ? `Claim your single-use API token via POST ${url.origin}/v1/billing/claim with {"sessionId":"${checkoutSessionId}","email":"${customerEmail}"}`
+                        : 'Contact support to retrieve your workspace API token.',
+                    ].join('\n'),
+                  }),
+                }).catch(() => {});
+                if (ctx && typeof ctx.waitUntil === 'function') {
+                  ctx.waitUntil(emailTask);
+                } else {
+                  await emailTask;
+                }
+              }
+
               return jsonResponse(
                 {
                   ok: true,
@@ -368,6 +424,7 @@ export function createRelayApp({
                   tenantId: tenant.tenantId,
                   plan: tenant.plan,
                   monthlyLimit: tenant.monthlyLimit,
+                  claimReady: Boolean(checkoutSessionId),
                 },
                 200,
               );
@@ -402,6 +459,37 @@ export function createRelayApp({
             }
 
             return jsonResponse({ ok: true, ignored: event.type }, 200);
+          }
+
+          // Self-service single-use post-checkout API token claim
+          if (method === 'POST' && pathname === '/v1/billing/claim') {
+            if (typeof env?.STRIPE_WEBHOOK_SECRET !== 'string' || env.STRIPE_WEBHOOK_SECRET.trim().length === 0) {
+              return jsonResponse({ error: 'Billing claim endpoint not configured' }, 503);
+            }
+            const bodyResult = await readOptionalJsonBody(request, { allowEmpty: false });
+            if (!bodyResult.ok) {
+              return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+            }
+            const body = bodyResult.value;
+            const activeStore = resolveStore(env);
+            const result = await activeStore.redeemPendingClaim({
+              sessionId: body.sessionId,
+              email: body.email,
+            });
+            if (!result.ok) {
+              return jsonResponse({ error: result.error }, result.status);
+            }
+            return jsonResponse(
+              {
+                ok: true,
+                tenantId: result.tenantId,
+                apiToken: result.apiToken,
+                plan: result.plan,
+                monthlyLimit: result.monthlyLimit,
+                relayUrl: url.origin,
+              },
+              200,
+            );
           }
 
           // Operator Admin Tenant Provisioning API (protected by ADMIN_API_TOKEN)
@@ -495,6 +583,79 @@ export function createRelayApp({
           }
 
           const activeStore = activeStoreForAuth || resolveStore(env);
+
+          // PUT /v1/tenant/slack (self-service Slack webhook & workspace ID configuration for provisioned tenants)
+          if (method === 'PUT' && pathname === '/v1/tenant/slack') {
+            if (auth.source !== 'registry' || typeof activeStore.updateTenantConfig !== 'function') {
+              return jsonResponse({ error: 'Tenant self-service configuration requires a provisioned tenant' }, 403);
+            }
+            const bodyResult = await readOptionalJsonBody(request, { allowEmpty: false });
+            if (!bodyResult.ok) {
+              return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+            }
+            const body = bodyResult.value;
+            let slackWebhookUrl;
+            if (body.slackWebhookUrl !== undefined) {
+              if (body.slackWebhookUrl === null || body.slackWebhookUrl === '') {
+                slackWebhookUrl = null;
+              } else {
+                const check = validateHttpsWebhookUrl(body.slackWebhookUrl, {
+                  allowedHosts: ['hooks.slack.com'],
+                });
+                if (!check.ok) {
+                  return jsonResponse({ error: check.error }, 400);
+                }
+                slackWebhookUrl = check.url;
+              }
+            }
+            let slackTeamId;
+            if (body.slackTeamId !== undefined) {
+              if (body.slackTeamId === null || body.slackTeamId === '') {
+                slackTeamId = null;
+              } else if (typeof body.slackTeamId === 'string' && /^[A-Z0-9]{6,24}$/.test(body.slackTeamId.trim())) {
+                slackTeamId = body.slackTeamId.trim();
+              } else {
+                return jsonResponse({ error: 'Invalid slackTeamId format' }, 400);
+              }
+            }
+            const updated = await activeStore.updateTenantConfig(tenantId, {
+              ...(slackWebhookUrl !== undefined ? { slackWebhookUrl } : {}),
+              ...(slackTeamId !== undefined ? { slackTeamId } : {}),
+            });
+            if (!updated) {
+              return jsonResponse({ error: 'Tenant not found' }, 404);
+            }
+            return jsonResponse(
+              {
+                ok: true,
+                tenantId: updated.tenantId,
+                slackConfigured: Boolean(updated.slackWebhookUrl),
+                slackTeamId: updated.slackTeamId,
+              },
+              200,
+            );
+          }
+
+          // POST /v1/tenant/rotate-token (self-service Bearer token rotation for provisioned tenants)
+          if (method === 'POST' && pathname === '/v1/tenant/rotate-token') {
+            if (auth.source !== 'registry' || typeof activeStore.rotateTenantToken !== 'function') {
+              return jsonResponse({ error: 'Token rotation requires a provisioned tenant' }, 403);
+            }
+            const fresh = generateTenantCredentials();
+            const newTokenHash = await sha256Hex(fresh.apiToken);
+            const updated = await activeStore.rotateTenantToken(tenantId, newTokenHash);
+            if (!updated) {
+              return jsonResponse({ error: 'Tenant not found' }, 404);
+            }
+            return jsonResponse(
+              {
+                ok: true,
+                tenantId: updated.tenantId,
+                apiToken: fresh.apiToken,
+              },
+              200,
+            );
+          }
 
           // GET /v1/usage
           if (method === 'GET' && pathname === '/v1/usage') {
