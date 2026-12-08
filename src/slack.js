@@ -190,9 +190,9 @@ export function buildSlackDecisionResponse({ decision, ticket, actor }) {
 export async function postSlackWebhook(
   webhookUrl,
   payload,
-  { fetchImpl = globalThis.fetch, timeoutMs = 5000, allowLoopback = false } = {},
+  { fetchImpl = globalThis.fetch, timeoutMs = 5000, allowLoopback = false, allowedHosts = null } = {},
 ) {
-  const urlCheck = validateHttpsWebhookUrl(webhookUrl, { allowLoopback });
+  const urlCheck = validateHttpsWebhookUrl(webhookUrl, { allowLoopback, allowedHosts });
   if (!urlCheck.ok) {
     return { ok: false, error: urlCheck.error };
   }
@@ -276,6 +276,7 @@ export function parseSlackInteractionForm(rawBody) {
 
   const actionMac = typeof actionValue?.mac === 'string' ? actionValue.mac.trim() : '';
   const teamId = typeof payload?.team?.id === 'string' ? payload.team.id.trim() : '';
+  const responseUrl = typeof payload?.response_url === 'string' ? payload.response_url.trim() : '';
   const rawActor = payload?.user?.username || payload?.user?.name || payload?.user?.id || 'slack_user';
   const actor = redactSecrets(String(rawActor).trim() || 'slack_user');
 
@@ -286,6 +287,7 @@ export function parseSlackInteractionForm(rawBody) {
     ticketId,
     actionMac,
     teamId,
+    responseUrl,
     actor,
   };
 }

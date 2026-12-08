@@ -1,0 +1,218 @@
+/**
+ * Strongly consistent per-tenant Cloudflare Durable Object approval & ledger store.
+ * Eliminates KV eventual-consistency TOCTOU replay races and concurrent ledger lost updates.
+ */
+
+import { BaseApprovalStore } from './store.js';
+
+class DurableObjectStorageBackend {
+  constructor(storage) {
+    this.storage = storage;
+  }
+
+  _ticketKey(tenantId, id) {
+    return `ticket:${tenantId}:${id}`;
+  }
+
+  _ticketPrefix(tenantId) {
+    return `ticket:${tenantId}:`;
+  }
+
+  _ledgerKey(tenantId) {
+    return `ledger:${tenantId}`;
+  }
+
+  async getTicket(tenantId, id) {
+    const val = await this.storage.get(this._ticketKey(tenantId, id));
+    return val ? { ...val } : null;
+  }
+
+  async putTicket(tenantId, ticket) {
+    await this.storage.put(this._ticketKey(tenantId, ticket.id), { ...ticket });
+  }
+
+  async listTickets(tenantId) {
+    const prefix = this._ticketPrefix(tenantId);
+    const map = await this.storage.list({ prefix });
+    const out = [];
+    if (map && typeof map.values === 'function') {
+      for (const val of map.values()) {
+        if (val) out.push({ ...val });
+      }
+    }
+    return out;
+  }
+
+  async getLedger(tenantId) {
+    const val = await this.storage.get(this._ledgerKey(tenantId));
+    return Array.isArray(val) ? val.map((e) => ({ ...e })) : [];
+  }
+
+  async putLedger(tenantId, entries) {
+    await this.storage.put(
+      this._ledgerKey(tenantId),
+      entries.map((e) => ({ ...e })),
+    );
+  }
+}
+
+/**
+ * Cloudflare Durable Object class (bind as APPROVALS_DO in wrangler.jsonc for strong consistency).
+ */
+export class TenantApprovalDurableObject {
+  constructor(state, env = {}) {
+    this.state = state;
+    this.env = env;
+    this.store = new BaseApprovalStore(new DurableObjectStorageBackend(state.storage));
+    this._serialChain = Promise.resolve();
+  }
+
+  async _runSerialized(fn) {
+    const run = async () => {
+      if (this.state?.storage && typeof this.state.storage.transaction === 'function') {
+        return this.state.storage.transaction(async (txn) => {
+          const txStore = new BaseApprovalStore(new DurableObjectStorageBackend(txn));
+          return fn(txStore);
+        });
+      }
+      return fn(this.store);
+    };
+    const next = this._serialChain.then(run, run);
+    this._serialChain = next.catch(() => {});
+    return next;
+  }
+
+  async fetch(request) {
+    try {
+      const url = new URL(request.url);
+      const body = request.method === 'POST' ? await request.json() : {};
+      const tenantId = body.tenantId || url.searchParams.get('tenantId') || '';
+
+      switch (url.pathname) {
+        case '/create': {
+          const ticket = await this._runSerialized((s) => s.createTicket(tenantId, body.params || {}));
+          return Response.json({ ticket }, { status: 201 });
+        }
+        case '/get': {
+          const ticket = await this._runSerialized((s) => s.getTicket(tenantId, body.id));
+          return Response.json({ ticket }, { status: 200 });
+        }
+        case '/list': {
+          const tickets = await this._runSerialized((s) => s.listTickets(tenantId, body.opts || {}));
+          return Response.json({ tickets }, { status: 200 });
+        }
+        case '/approve': {
+          const result = await this._runSerialized((s) => s.approveTicket(tenantId, body.id, body.opts || {}));
+          return Response.json(result, { status: 200 });
+        }
+        case '/deny': {
+          const result = await this._runSerialized((s) => s.denyTicket(tenantId, body.id, body.opts || {}));
+          return Response.json(result, { status: 200 });
+        }
+        case '/consume': {
+          const result = await this._runSerialized((s) => s.consumeTicket(tenantId, body.id, body.opts || {}));
+          return Response.json(result, { status: 200 });
+        }
+        case '/ledger': {
+          const entries = await this._runSerialized((s) => s.listLedger(tenantId));
+          return Response.json({ entries }, { status: 200 });
+        }
+        case '/verify-ledger': {
+          const verification = await this._runSerialized((s) => s.verifyTenantLedger(tenantId));
+          return Response.json(verification, { status: 200 });
+        }
+        default:
+          return Response.json({ error: 'Not found' }, { status: 404 });
+      }
+    } catch (err) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      const message = status >= 500 ? 'Internal durable store error' : err.message;
+      return Response.json({ error: message }, { status });
+    }
+  }
+}
+
+/**
+ * Store adapter backed by a Cloudflare DurableObjectNamespace (one DO instance per tenantId).
+ */
+export class DurableObjectApprovalStore {
+  constructor(namespace) {
+    if (!namespace || typeof namespace.idFromName !== 'function' || typeof namespace.get !== 'function') {
+      throw new Error('DurableObjectApprovalStore requires a DurableObjectNamespace binding');
+    }
+    this.namespace = namespace;
+  }
+
+  async _call(tenantId, path, payload) {
+    const id = this.namespace.idFromName(`tenant:${tenantId}`);
+    const stub = this.namespace.get(id);
+    const res = await stub.fetch(`https://do.internal${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tenantId, ...payload }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const err = new Error(data?.error || 'Durable object error');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  async createTicket(tenantId, params) {
+    const { ticket } = await this._call(tenantId, '/create', { params });
+    return ticket;
+  }
+
+  async getTicket(tenantId, id) {
+    const { ticket } = await this._call(tenantId, '/get', { id });
+    return ticket;
+  }
+
+  async listTickets(tenantId, opts = {}) {
+    const { tickets } = await this._call(tenantId, '/list', { opts });
+    return tickets;
+  }
+
+  async approveTicket(tenantId, id, opts = {}) {
+    return this._call(tenantId, '/approve', { id, opts });
+  }
+
+  async denyTicket(tenantId, id, opts = {}) {
+    return this._call(tenantId, '/deny', { id, opts });
+  }
+
+  async consumeTicket(tenantId, id, opts = {}) {
+    return this._call(tenantId, '/consume', { id, opts });
+  }
+
+  async listLedger(tenantId) {
+    const { entries } = await this._call(tenantId, '/ledger', {});
+    return entries;
+  }
+
+  async verifyTenantLedger(tenantId) {
+    return this._call(tenantId, '/verify-ledger', {});
+  }
+
+  get(tenantId, id) {
+    return this.getTicket(tenantId, id);
+  }
+
+  list(tenantId, opts) {
+    return this.listTickets(tenantId, opts);
+  }
+
+  approve(tenantId, id, opts) {
+    return this.approveTicket(tenantId, id, opts);
+  }
+
+  deny(tenantId, id, opts) {
+    return this.denyTicket(tenantId, id, opts);
+  }
+
+  consume(tenantId, id, opts) {
+    return this.consumeTicket(tenantId, id, opts);
+  }
+}

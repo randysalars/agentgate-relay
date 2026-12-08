@@ -39,7 +39,7 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
    ```bash
    npm run check
    ```
-2. Create a Workers KV namespace for persistent ticket and ledger storage and bind it as `APPROVALS_KV` in `wrangler.jsonc`:
+2. Configure strongly consistent storage (recommended: bind `TenantApprovalDurableObject` as `APPROVALS_DO` in `wrangler.jsonc` for transactional single-use consumption and race-free hash-chained ledgers) or bind a Workers KV namespace as `APPROVALS_KV` for single-region deployments. Set `REQUIRE_PERSISTENT_STORE = "true"` in production so the Worker fails closed (`503`) if storage is unbound:
    ```bash
    npx wrangler kv namespace create APPROVALS_KV
    ```

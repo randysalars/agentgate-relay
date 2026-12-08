@@ -6,8 +6,8 @@
   // to route commercial plans directly to hosted checkout.
   const SAAS_CHECKOUT_LINKS = {
     selfHost: 'https://github.com/randysalars/agentgate-relay',
-    team: 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f',
-    org: 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g',
+    team: 'https://github.com/randysalars/agentgate-relay/issues/new',
+    org: 'https://github.com/randysalars/agentgate-relay/issues/new',
   };
 
   const TTL_SECONDS = 300;
@@ -153,12 +153,55 @@
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   }
 
+  function canonicalize(value) {
+    if (value === null || value === undefined) return 'null';
+    if (typeof value === 'boolean' || typeof value === 'number') {
+      return Number.isFinite(value) || typeof value === 'boolean' ? JSON.stringify(value) : 'null';
+    }
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => (item === undefined ? 'null' : canonicalize(item))).join(',')}]`;
+    }
+    if (typeof value === 'object') {
+      const keys = Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const parts = [];
+      for (const k of keys) {
+        if (value[k] === undefined) continue;
+        parts.push(`${JSON.stringify(k)}:${canonicalize(value[k])}`);
+      }
+      return `{${parts.join(',')}}`;
+    }
+    return JSON.stringify(String(value));
+  }
+
+  function parseArgsForFingerprint(rawArgs) {
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      // Plain-text command arguments remain a string payload
+    }
+    return rawArgs;
+  }
+
   function redactSecrets(rawText) {
     let text = String(rawText || '');
     // Scrub credentialed URIs (protocol://user:pass@host)
     text = text.replace(/([a-z][a-z0-9+.-]*:\/\/[^:\s/]+:)([^@\s]+)(@)/gi, '$1[REDACTED]$3');
-    // Scrub Bearer authorization headers
-    text = text.replace(/(Bearer\s+)[A-Za-z0-9._~+/-]{8,}/gi, '$1[REDACTED]');
+    // Scrub Bearer/Basic authorization headers
+    text = text.replace(/\b(Bearer|Basic)\s+(?!\$\{[A-Za-z_][A-Za-z0-9_]*\})[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]');
+    // Scrub known provider token prefixes
+    for (const pat of [
+      /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g,
+      /\brk_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+      /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+      /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+      /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+      /\bAKIA[0-9A-Z]{16}\b/g,
+      /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+    ]) {
+      text = text.replace(pat, '[REDACTED]');
+    }
     // Scrub JSON secret fields ("apiKey": "...", "token": "...", etc.)
     text = text.replace(
       /("(?:api[_-]?key|token|secret|password|auth[_-]?token|signing[_-]?secret)"\s*:\s*")([^"]+)(")/gi,
@@ -568,7 +611,8 @@
     const reason = dom.reasonInput.value.trim() || 'require_approval policy match';
 
     const redactedArgs = redactSecrets(rawArgs);
-    const fingerprint = await sha256Hex(JSON.stringify({ tool, args: redactedArgs }));
+    const parsedArgs = parseArgsForFingerprint(rawArgs);
+    const fingerprint = await sha256Hex(canonicalize({ toolName: tool, args: parsedArgs }));
     const id = `apr_${randomHex(5)}`;
     const now = Date.now();
 
@@ -576,6 +620,7 @@
       id,
       agent,
       tool,
+      rawArgs,
       redactedArgs,
       reason,
       fingerprint,
@@ -635,7 +680,9 @@
     if (!ticket) return;
 
     if (ticket.status === 'APPROVED' && ticket.consumeCount === 0) {
-      const recomputed = await sha256Hex(JSON.stringify({ tool: ticket.tool, args: ticket.redactedArgs }));
+      const recomputed = await sha256Hex(
+        canonicalize({ toolName: ticket.tool, args: parseArgsForFingerprint(ticket.rawArgs) }),
+      );
       if (recomputed === ticket.fingerprint) {
         ticket.consumeCount = 1;
         ticket.status = 'CONSUMED';
@@ -666,8 +713,10 @@
     const ticket = state.ticket;
     if (!ticket) return;
 
-    const tamperedArgs = `${ticket.redactedArgs}\n# tampered-param: --force-escalate`;
-    const tamperedFingerprint = await sha256Hex(JSON.stringify({ tool: ticket.tool, args: tamperedArgs }));
+    const tamperedArgs = `${ticket.rawArgs}\n# tampered-param: --force-escalate`;
+    const tamperedFingerprint = await sha256Hex(
+      canonicalize({ toolName: ticket.tool, args: parseArgsForFingerprint(tamperedArgs) }),
+    );
 
     setVerdictBanner(
       'verdict-block',

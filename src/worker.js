@@ -18,7 +18,10 @@ import {
   signSlackActionMac,
   verifySlackActionMac,
 } from './slack.js';
+import { DurableObjectApprovalStore, TenantApprovalDurableObject } from './durable-object.js';
 import { KvApprovalStore, MemoryApprovalStore } from './store.js';
+
+export { TenantApprovalDurableObject };
 
 const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
@@ -129,10 +132,59 @@ export function createRelayApp({
 
   function resolveStore(env) {
     if (store) return store;
+    if (env && env.APPROVALS_DO) {
+      return new DurableObjectApprovalStore(env.APPROVALS_DO);
+    }
     if (env && env.APPROVALS_KV) {
       return new KvApprovalStore(env.APPROVALS_KV, { nowFn });
     }
+    if (env && String(env.REQUIRE_PERSISTENT_STORE || '').toLowerCase() === 'true') {
+      const err = new Error('Persistent approval store (APPROVALS_DO or APPROVALS_KV) not configured');
+      err.status = 503;
+      throw err;
+    }
     return fallbackMemoryStore;
+  }
+
+  async function dispatchDecisionSideEffects({ ticket, decision, actor, responseUrl = '', ctx }) {
+    const tasks = [];
+
+    if (responseUrl) {
+      const decisionCard = buildSlackDecisionResponse({ decision, ticket, actor });
+      tasks.push(
+        postSlackWebhook(responseUrl, decisionCard, {
+          fetchImpl,
+          allowedHosts: ['hooks.slack.com'],
+        }).catch(() => {}),
+      );
+    }
+
+    if (ticket?.callbackUrl) {
+      const callbackPayload = {
+        event: decision === 'approved' ? 'approval_approved' : 'approval_denied',
+        tenantId: ticket.tenantId,
+        ticketId: ticket.id,
+        status: ticket.status,
+        toolName: ticket.toolName,
+        fingerprint: ticket.fingerprint,
+        decidedBy: ticket.decidedBy,
+        decidedAt: ticket.decidedAt,
+        decisionNote: ticket.decisionNote,
+      };
+      tasks.push(
+        postSlackWebhook(ticket.callbackUrl, callbackPayload, {
+          fetchImpl,
+        }).catch(() => {}),
+      );
+    }
+
+    if (tasks.length === 0) return;
+    const all = Promise.all(tasks);
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(all);
+    } else {
+      await all;
+    }
   }
 
   return {
@@ -188,7 +240,7 @@ export function createRelayApp({
               return jsonResponse({ error: parsedForm.error }, 400);
             }
 
-            const { actionId, tenantId, ticketId, actionMac, teamId, actor } = parsedForm;
+            const { actionId, tenantId, ticketId, actionMac, teamId, responseUrl, actor } = parsedForm;
             if (actionId !== 'agentgate_approve' && actionId !== 'agentgate_deny') {
               return jsonResponse({ error: 'Unsupported Slack action' }, 400);
             }
@@ -233,9 +285,18 @@ export function createRelayApp({
               return jsonResponse({ error: decisionResult.error }, decisionResult.status);
             }
 
+            const decision = actionId === 'agentgate_approve' ? 'approved' : 'denied';
+            await dispatchDecisionSideEffects({
+              ticket: decisionResult.ticket,
+              decision,
+              actor,
+              responseUrl,
+              ctx,
+            });
+
             return jsonResponse(
               buildSlackDecisionResponse({
-                decision: actionId === 'agentgate_approve' ? 'approved' : 'denied',
+                decision,
                 ticket: decisionResult.ticket,
                 actor,
               }),
@@ -281,6 +342,7 @@ export function createRelayApp({
             const ticket = await activeStore.createTicket(tenantId, {
               toolName: body.toolName.trim(),
               args: body.args ?? {},
+              fingerprint: typeof body.fingerprint === 'string' ? body.fingerprint.trim() : null,
               reason: typeof body.reason === 'string' ? body.reason : '',
               matchedRules: Array.isArray(body.matchedRules) ? body.matchedRules : [],
               ttlMs: body.ttlMs,
@@ -373,6 +435,12 @@ export function createRelayApp({
               if (!result.ok) {
                 return jsonResponse({ error: result.error }, result.status);
               }
+              await dispatchDecisionSideEffects({
+                ticket: result.ticket,
+                decision: action === 'approve' ? 'approved' : 'denied',
+                actor,
+                ctx,
+              });
               return jsonResponse({ ticket: result.ticket }, 200);
             }
 
@@ -389,6 +457,7 @@ export function createRelayApp({
               const result = await activeStore.consumeTicket(tenantId, ticketId, {
                 toolName: body.toolName.trim(),
                 args: body.args ?? {},
+                fingerprint: typeof body.fingerprint === 'string' ? body.fingerprint.trim() : null,
               });
               if (!result.ok) {
                 return jsonResponse({ error: result.error }, result.status);
@@ -412,6 +481,12 @@ export function createRelayApp({
         }
         if (err && err.status === 400) {
           return jsonResponse({ error: 'Invalid request parameter' }, 400);
+        }
+        if (err && err.status === 503) {
+          return jsonResponse({ error: 'Relay storage not configured' }, 503);
+        }
+        if (err && err.status === 507) {
+          return jsonResponse({ error: 'Tenant audit ledger capacity reached' }, 507);
         }
         return jsonResponse({ error: 'Internal server error' }, 500);
       }

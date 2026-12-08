@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { DurableObjectApprovalStore, TenantApprovalDurableObject } from '../src/durable-object.js';
+import {
+  canonicalize,
+  hmacSha256Hex,
+  parseTenantTokens,
+  sha256Hex,
+  validateHttpsWebhookUrl,
+} from '../src/security.js';
+import { createRelayApp } from '../src/worker.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function createMockDurableObjectNamespace() {
+  const instances = new Map();
+  return {
+    idFromName(name) {
+      return String(name);
+    },
+    get(id) {
+      let obj = instances.get(id);
+      if (!obj) {
+        const backing = new Map();
+        const storage = {
+          async get(k) {
+            return backing.has(k) ? structuredClone(backing.get(k)) : undefined;
+          },
+          async put(k, v) {
+            backing.set(k, structuredClone(v));
+          },
+          async list({ prefix = '' } = {}) {
+            const out = new Map();
+            for (const [k, v] of backing.entries()) {
+              if (k.startsWith(prefix)) out.set(k, structuredClone(v));
+            }
+            return out;
+          },
+          async transaction(fn) {
+            return fn(storage);
+          },
+        };
+        obj = new TenantApprovalDurableObject({ storage });
+        instances.set(id, obj);
+      }
+      return {
+        fetch(url, init) {
+          return obj.fetch(new Request(url, init));
+        },
+      };
+    },
+  };
+}
+
+test('DurableObjectApprovalStore prevents concurrent single-use replay races and concurrent ledger lost updates', async () => {
+  const ns = createMockDurableObjectNamespace();
+  const doStore = new DurableObjectApprovalStore(ns);
+
+  const ticket = await doStore.createTicket('tenant_do', {
+    toolName: 'prod_deploy',
+    args: { env: 'prod' },
+    reason: 'Production release',
+  });
+  const approved = await doStore.approveTicket('tenant_do', ticket.id, { actor: 'alice' });
+  assert.equal(approved.ok, true);
+
+  // Fire 5 concurrent consume attempts -> strictly 1 succeeds, 4 fail with 409
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      doStore.consumeTicket('tenant_do', ticket.id, { toolName: 'prod_deploy', args: { env: 'prod' } }),
+    ),
+  );
+  const successes = results.filter((r) => r.ok);
+  const conflicts = results.filter((r) => !r.ok && r.status === 409);
+  assert.equal(successes.length, 1);
+  assert.equal(conflicts.length, 4);
+
+  // Fire 5 concurrent ticket creations -> ledger retains all entries with intact SHA-256 chain
+  await Promise.all(
+    Array.from({ length: 5 }, (_, i) =>
+      doStore.createTicket('tenant_do', { toolName: `tool_${i}`, args: { i } }),
+    ),
+  );
+  const verification = await doStore.verifyTenantLedger('tenant_do');
+  assert.equal(verification.verified, true);
+  assert.equal(verification.count, 3 + 5); // initial create + approve + consume + 5 concurrent creates
+});
+
+test('REQUIRE_PERSISTENT_STORE fails closed with 503 when neither APPROVALS_DO nor APPROVALS_KV is bound', async () => {
+  const app = createRelayApp();
+  const res = await app.fetch(
+    new Request('https://relay.example/v1/approvals', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer tok-123' },
+    }),
+    { RELAY_API_TOKEN: 'tok-123', REQUIRE_PERSISTENT_STORE: 'true' },
+  );
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.match(body.error, /storage not configured/i);
+});
+
+test('parseTenantTokens rejects duplicate Bearer tokens across tenants and validateHttpsWebhookUrl blocks NAT64 & non-allowed hosts', () => {
+  const dup = parseTenantTokens({
+    RELAY_TENANT_TOKENS: JSON.stringify({ tenant_a: 'same-secret', tenant_b: 'same-secret' }),
+  });
+  assert.equal(dup.ok, false);
+
+  assert.equal(validateHttpsWebhookUrl('https://[64:ff9b::a9fe:a9fe]/hook').ok, false);
+  assert.equal(
+    validateHttpsWebhookUrl('https://evil.example/resp', { allowedHosts: ['hooks.slack.com'] }).ok,
+    false,
+  );
+  assert.equal(
+    validateHttpsWebhookUrl('https://hooks.slack.com/actions/T1/2/3', { allowedHosts: ['hooks.slack.com'] }).ok,
+    true,
+  );
+});
+
+test('Precomputed SHA-256 fingerprint, Slack response_url posting, and callbackUrl delivery work end-to-end', async () => {
+  const dispatched = [];
+  const mockFetch = async (url, init) => {
+    dispatched.push({ url, body: JSON.parse(init.body) });
+    return new Response('ok', { status: 200 });
+  };
+
+  const nowMs = 1_750_000_000_000;
+  const app = createRelayApp({ fetchImpl: mockFetch, nowFn: () => nowMs });
+  const ns = createMockDurableObjectNamespace();
+  const env = {
+    APPROVALS_DO: ns,
+    RELAY_API_TOKEN: 'relay-token-abc',
+    SLACK_SIGNING_SECRET: 'slack-secret-xyz',
+    SLACK_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B1/SECRET',
+  };
+
+  const rawArgs = { env: 'prod', token: 'super-secret-value-12345' };
+  const rawFingerprint = await sha256Hex(canonicalize({ toolName: 'prod_deploy', args: rawArgs }));
+
+  // 1. Create ticket with redacted args + raw-arg fingerprint + callbackUrl
+  const createRes = await app.fetch(
+    new Request('https://relay.example/v1/approvals', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer relay-token-abc', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toolName: 'prod_deploy',
+        args: { env: 'prod', token: '[REDACTED]' },
+        fingerprint: rawFingerprint,
+        callbackUrl: 'https://callback.example.com/agentgate-decision',
+      }),
+    }),
+    env,
+  );
+  assert.equal(createRes.status, 201);
+  const { ticket } = await createRes.json();
+  assert.equal(ticket.fingerprint, rawFingerprint);
+
+  // Extract signed Slack action value from dispatched Block Kit card
+  assert.equal(dispatched.length, 1);
+  const actionVal = dispatched[0].body.blocks.find((b) => b.type === 'actions').elements[0].value;
+
+  // 2. Slack interaction with response_url -> posts Block Kit update to response_url AND notifies callbackUrl
+  const tsSec = Math.floor(nowMs / 1000);
+  const slackPayload = {
+    user: { username: 'ops_lead' },
+    response_url: 'https://hooks.slack.com/actions/T1/123/abc',
+    actions: [{ action_id: 'agentgate_approve', value: actionVal }],
+  };
+  const formBody = new URLSearchParams({ payload: JSON.stringify(slackPayload) }).toString();
+  const sig = `v0=${await hmacSha256Hex(env.SLACK_SIGNING_SECRET, `v0:${tsSec}:${formBody}`)}`;
+
+  const interactRes = await app.fetch(
+    new Request('https://relay.example/v1/slack/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Slack-Request-Timestamp': String(tsSec),
+        'X-Slack-Signature': sig,
+      },
+      body: formBody,
+    }),
+    env,
+  );
+  assert.equal(interactRes.status, 200);
+
+  const responseUrlCall = dispatched.find((d) => d.url === 'https://hooks.slack.com/actions/T1/123/abc');
+  assert.ok(responseUrlCall, 'Must POST Block Kit decision update to Slack response_url');
+  assert.equal(responseUrlCall.body.replace_original, true);
+
+  const callbackCall = dispatched.find((d) => d.url === 'https://callback.example.com/agentgate-decision');
+  assert.ok(callbackCall, 'Must POST decision notification to ticket callbackUrl');
+  assert.equal(callbackCall.body.event, 'approval_approved');
+  assert.equal(callbackCall.body.ticketId, ticket.id);
+
+  // 3. Consume via precomputed fingerprint succeeds once and rejects replay
+  const consumeRes = await app.fetch(
+    new Request(`https://relay.example/v1/approvals/${ticket.id}/consume`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer relay-token-abc', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toolName: 'prod_deploy', fingerprint: rawFingerprint }),
+    }),
+    env,
+  );
+  assert.equal(consumeRes.status, 200);
+  assert.equal((await consumeRes.json()).ok, true);
+});
+
+test('web assets do not embed unprovisioned Stripe checkout links or third-party npx agentgate commands', () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'web', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
+  assert.doesNotMatch(html, /buy\.stripe\.com/i);
+  assert.doesNotMatch(js, /buy\.stripe\.com/i);
+  assert.doesNotMatch(html, /\bnpx\s+agentgate\b/);
+  assert.doesNotMatch(html, /agentgate-relay\.randy-232\.workers\.dev\/v1\/approvals/);
+});

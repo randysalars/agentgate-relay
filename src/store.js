@@ -14,9 +14,12 @@ import {
 
 const TENANT_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const TICKET_ID_RE = /^apr_[a-f0-9]{32}$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const DEFAULT_TTL_MS = 300000;
 const MIN_TTL_MS = 1000;
 const MAX_TTL_MS = 86400000;
+const DEFAULT_KV_TICKET_RETENTION_SEC = 86400; // keep decided/expired KV tickets 24h for audit lookup
+const MAX_LEDGER_ENTRIES = 5000;
 
 function assertValidTenantId(tenantId) {
   if (typeof tenantId !== 'string' || !TENANT_ID_RE.test(tenantId)) {
@@ -67,7 +70,7 @@ async function computeLedgerEntryHash(entryWithoutHash) {
   return sha256Hex(canonicalize(entryWithoutHash));
 }
 
-class BaseApprovalStore {
+export class BaseApprovalStore {
   constructor(backend, { nowFn = () => Date.now() } = {}) {
     this.backend = backend;
     this.nowFn = nowFn;
@@ -75,6 +78,11 @@ class BaseApprovalStore {
 
   async _appendLedger(tenantId, { event, ticketId, actor = null, note = null, fingerprint = null, toolName = null }) {
     const entries = await this.backend.getLedger(tenantId);
+    if (entries.length >= MAX_LEDGER_ENTRIES) {
+      const err = new Error(`Tenant audit ledger reached maximum capacity (${MAX_LEDGER_ENTRIES} entries); export and archive ledger`);
+      err.status = 507;
+      throw err;
+    }
     const prevHash = entries.length > 0 ? entries[entries.length - 1].entryHash : 'GENESIS';
     const seq = entries.length + 1;
     const ts = new Date(this.nowFn()).toISOString();
@@ -101,7 +109,15 @@ class BaseApprovalStore {
 
   async createTicket(
     tenantId,
-    { toolName, args = {}, reason = '', matchedRules = [], ttlMs = DEFAULT_TTL_MS, callbackUrl = null },
+    {
+      toolName,
+      args = {},
+      fingerprint: providedFingerprint = null,
+      reason = '',
+      matchedRules = [],
+      ttlMs = DEFAULT_TTL_MS,
+      callbackUrl = null,
+    },
   ) {
     assertValidTenantId(tenantId);
     if (typeof toolName !== 'string' || toolName.trim().length === 0) {
@@ -112,7 +128,17 @@ class BaseApprovalStore {
 
     const cleanToolName = toolName.trim();
     const rawArgs = args ?? {};
-    const fingerprint = await sha256Hex(canonicalize({ toolName: cleanToolName, args: rawArgs }));
+    let fingerprint;
+    if (providedFingerprint !== null && providedFingerprint !== undefined && providedFingerprint !== '') {
+      if (typeof providedFingerprint !== 'string' || !SHA256_HEX_RE.test(providedFingerprint)) {
+        const err = new Error('Invalid fingerprint: expected 64-character lowercase SHA-256 hex');
+        err.status = 400;
+        throw err;
+      }
+      fingerprint = providedFingerprint;
+    } else {
+      fingerprint = await sha256Hex(canonicalize({ toolName: cleanToolName, args: rawArgs }));
+    }
 
     let validatedCallbackUrl = null;
     if (callbackUrl !== null && callbackUrl !== undefined && callbackUrl !== '') {
@@ -250,7 +276,7 @@ class BaseApprovalStore {
     return this._decideTicket(tenantId, id, 'denied', opts);
   }
 
-  async consumeTicket(tenantId, id, { toolName, args = {} } = {}) {
+  async consumeTicket(tenantId, id, { toolName, args = {}, fingerprint: providedFingerprint = null } = {}) {
     assertValidTenantId(tenantId);
     if (typeof id !== 'string' || !TICKET_ID_RE.test(id)) {
       return { ok: false, status: 404, error: 'Approval ticket not found' };
@@ -272,9 +298,20 @@ class BaseApprovalStore {
     }
 
     const cleanToolName = typeof toolName === 'string' ? toolName.trim() : '';
-    const candidateFingerprint = await sha256Hex(
-      canonicalize({ toolName: cleanToolName, args: args ?? {} }),
-    );
+    let candidateFingerprint;
+    if (providedFingerprint !== null && providedFingerprint !== undefined && providedFingerprint !== '') {
+      if (typeof providedFingerprint !== 'string' || !SHA256_HEX_RE.test(providedFingerprint)) {
+        return { ok: false, status: 400, error: 'Invalid fingerprint: expected 64-character lowercase SHA-256 hex' };
+      }
+      if (cleanToolName && ticket.toolName && cleanToolName !== ticket.toolName && redactSecrets(cleanToolName) !== ticket.toolName) {
+        return { ok: false, status: 403, error: 'Tool call fingerprint mismatch' };
+      }
+      candidateFingerprint = providedFingerprint;
+    } else {
+      candidateFingerprint = await sha256Hex(
+        canonicalize({ toolName: cleanToolName, args: args ?? {} }),
+      );
+    }
     const matches = await timingSafeEqualStr(candidateFingerprint, ticket.fingerprint);
     if (!matches) {
       return { ok: false, status: 403, error: 'Tool call fingerprint mismatch' };
@@ -439,7 +476,13 @@ class KvBackend {
   }
 
   async putTicket(tenantId, ticket) {
-    await this.kv.put(this._ticketKey(tenantId, ticket.id), JSON.stringify(ticket));
+    const ttlSec = Math.max(
+      DEFAULT_KV_TICKET_RETENTION_SEC,
+      Math.ceil(((ticket.expiresAtMs || Date.now()) - Date.now()) / 1000) + DEFAULT_KV_TICKET_RETENTION_SEC,
+    );
+    await this.kv.put(this._ticketKey(tenantId, ticket.id), JSON.stringify(ticket), {
+      expirationTtl: ttlSec,
+    });
   }
 
   async listTickets(tenantId) {

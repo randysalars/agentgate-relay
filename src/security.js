@@ -135,6 +135,7 @@ export function parseTenantTokens(env) {
     if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
       return { ok: false, tenants };
     }
+    const seenTokens = new Set();
     for (const [tenantId, token] of Object.entries(rawMap)) {
       if (
         typeof tenantId === 'string' &&
@@ -142,7 +143,13 @@ export function parseTenantTokens(env) {
         typeof token === 'string' &&
         token.trim().length > 0
       ) {
-        tenants.set(tenantId, token.trim());
+        const cleanToken = token.trim();
+        if (seenTokens.has(cleanToken)) {
+          // Reject ambiguous multi-tenant configs where two tenants share a Bearer token
+          return { ok: false, tenants: new Map() };
+        }
+        seenTokens.add(cleanToken);
+        tenants.set(tenantId, cleanToken);
       }
     }
     return { ok: tenants.size > 0, tenants };
@@ -503,6 +510,7 @@ function isBlockedPrivateHost(host) {
   if (host.includes(':')) {
     if (host === '::' || host === '0:0:0:0:0:0:0:0') return true;
     if (host.startsWith('::ffff:')) return true; // IPv4-mapped IPv6
+    if (host.startsWith('64:ff9b:') || host.startsWith('0064:ff9b:')) return true; // NAT64 well-known prefix
     const firstGroup = host.split(':')[0] || '';
     if (/^f[cd][0-9a-f]{2}$/.test(firstGroup)) return true; // fc00::/7 ULA
     if (/^fe[89ab][0-9a-f]$/.test(firstGroup)) return true; // fe80::/10 link-local
@@ -516,7 +524,7 @@ function isBlockedPrivateHost(host) {
  * Validate outbound webhook URLs: HTTPS only (or loopback HTTP when allowLoopback=true),
  * zero embedded username:password credentials, and blocks loopback/private/metadata IP ranges.
  */
-export function validateHttpsWebhookUrl(urlStr, { allowLoopback = false } = {}) {
+export function validateHttpsWebhookUrl(urlStr, { allowLoopback = false, allowedHosts = null } = {}) {
   if (typeof urlStr !== 'string' || urlStr.trim().length === 0) {
     return { ok: false, error: 'Webhook URL must be a non-empty string' };
   }
@@ -534,6 +542,13 @@ export function validateHttpsWebhookUrl(urlStr, { allowLoopback = false } = {}) 
 
   const host = normalizeHostname(parsed.hostname);
   const loopback = isLoopbackHost(host);
+
+  if (Array.isArray(allowedHosts) && allowedHosts.length > 0) {
+    const normalizedAllowed = allowedHosts.map((h) => normalizeHostname(h));
+    if (!normalizedAllowed.includes(host)) {
+      return { ok: false, error: `Webhook URL host "${host}" is not in allowedHosts` };
+    }
+  }
 
   if (parsed.protocol === 'https:') {
     if (loopback) {
