@@ -31,7 +31,11 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
 | `POST` | `/v1/approvals/:id/deny` | Bearer | Deny a pending ticket |
 | `POST` | `/v1/approvals/:id/consume` | Bearer | Consume an approved ticket once with exact `{ toolName, args }` fingerprint verification |
 | `GET` | `/v1/ledger` | Bearer | Retrieve tenant hash-chained audit ledger (`?format=jsonl` for NDJSON export) |
+| `GET` | `/v1/usage` | Bearer | Retrieve current tenant plan and monthly ticket quota usage |
 | `POST` | `/v1/slack/interactions` | Slack HMAC | Process Slack Block Kit Approve / Deny button callbacks |
+| `POST` | `/v1/billing/stripe-webhook` | Stripe HMAC | Idempotently provision/suspend tenants from Stripe Checkout & subscription events |
+| `POST` | `/v1/admin/tenants` | Admin Bearer | Provision a tenant API token (stored as SHA-256 hash only) |
+| `DELETE` | `/v1/admin/tenants/:id` | Admin Bearer | Revoke an active tenant |
 
 ## Self-Host on Cloudflare Workers (MIT Open-Core)
 
@@ -50,9 +54,14 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
    npx wrangler secret put SLACK_WEBHOOK_URL
    ```
    For multi-tenant workspaces, set `RELAY_TENANT_TOKENS` to a JSON object mapping tenant IDs to Bearer secrets.
-4. Deploy:
+4. Deploy with strongly consistent Durable Objects (recommended for production, compatible with Cloudflare Workers Free & Paid SQLite DOs):
    ```bash
-   npx wrangler deploy
+   npx wrangler deploy -c wrangler.production.jsonc
+   ```
+   Optional billing & operator admin secrets:
+   ```bash
+   npx wrangler secret put STRIPE_WEBHOOK_SECRET
+   npx wrangler secret put ADMIN_API_TOKEN
    ```
 
 ## Plans & Support

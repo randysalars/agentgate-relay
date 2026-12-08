@@ -167,9 +167,10 @@ export function parseTenantTokens(env) {
  * Authenticate Bearer token against configured tenant tokens.
  * Fails closed with 503 if no relay tokens are configured.
  */
-export async function authenticateBearer(request, env) {
+export async function authenticateBearer(request, env, { lookupTokenHash = null } = {}) {
   const parsed = parseTenantTokens(env);
-  if (!parsed.ok || parsed.tenants.size === 0) {
+  const hasDynamicLookup = typeof lookupTokenHash === 'function';
+  if ((!parsed.ok || parsed.tenants.size === 0) && !hasDynamicLookup) {
     return { ok: false, status: 503, error: 'Relay authentication not configured' };
   }
 
@@ -187,11 +188,49 @@ export async function authenticateBearer(request, env) {
     }
   }
 
-  if (!matchedTenantId) {
-    return { ok: false, status: 401, error: 'Unauthorized' };
+  if (matchedTenantId) {
+    return { ok: true, tenantId: matchedTenantId, source: 'env' };
   }
 
-  return { ok: true, tenantId: matchedTenantId };
+  if (hasDynamicLookup) {
+    const tokenHash = await sha256Hex(presentedToken);
+    const tenantRecord = await lookupTokenHash(tokenHash);
+    if (tenantRecord) {
+      if (tenantRecord.status !== 'active') {
+        return { ok: false, status: 403, error: `Tenant subscription is ${tenantRecord.status || 'inactive'}` };
+      }
+      return {
+        ok: true,
+        tenantId: tenantRecord.tenantId,
+        plan: tenantRecord.plan || 'team',
+        monthlyLimit: tenantRecord.monthlyLimit ?? null,
+        source: 'registry',
+      };
+    }
+  }
+
+  return { ok: false, status: 401, error: 'Unauthorized' };
+}
+
+/**
+ * Authenticate an operator/admin Bearer token against env.ADMIN_API_TOKEN.
+ * Fails closed with 503 if ADMIN_API_TOKEN is unconfigured.
+ */
+export async function authenticateAdminBearer(request, env) {
+  const adminToken = typeof env?.ADMIN_API_TOKEN === 'string' ? env.ADMIN_API_TOKEN.trim() : '';
+  if (!adminToken) {
+    return { ok: false, status: 503, error: 'Admin API not configured' };
+  }
+  const authHeader = request?.headers?.get?.('authorization') ?? '';
+  const match = /^\s*Bearer\s+(\S+)\s*$/i.exec(authHeader);
+  if (!match) {
+    return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+  const valid = await timingSafeEqualStr(match[1], adminToken);
+  if (!valid) {
+    return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+  return { ok: true };
 }
 
 /**

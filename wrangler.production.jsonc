@@ -1,0 +1,28 @@
+{
+  "name": "agentgate-relay",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-06",
+  "vars": {
+    "REQUIRE_PERSISTENT_STORE": "true"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "APPROVALS_DO",
+        "class_name": "TenantApprovalDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TenantApprovalDurableObject"]
+    }
+  ],
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/health", "/v1/*"]
+  }
+}

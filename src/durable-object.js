@@ -54,6 +54,53 @@ class DurableObjectStorageBackend {
       entries.map((e) => ({ ...e })),
     );
   }
+
+  async putTenant(record) {
+    const prev = await this.storage.get(`registry:tenant:${record.tenantId}`);
+    await this.storage.put(`registry:tenant:${record.tenantId}`, { ...record });
+    await this.storage.put(`registry:token:${record.tokenHash}`, record.tenantId);
+    if (prev && prev.tokenHash && prev.tokenHash !== record.tokenHash && typeof this.storage.delete === 'function') {
+      await this.storage.delete(`registry:token:${prev.tokenHash}`);
+    }
+    if (record.stripeSubscriptionId) {
+      await this.storage.put(`registry:sub:${record.stripeSubscriptionId}`, record.tenantId);
+    }
+  }
+
+  async getTenant(tenantId) {
+    const val = await this.storage.get(`registry:tenant:${tenantId}`);
+    return val ? { ...val } : null;
+  }
+
+  async getTenantByTokenHash(tokenHash) {
+    const tenantId = await this.storage.get(`registry:token:${tokenHash}`);
+    if (!tenantId || typeof tenantId !== 'string') return null;
+    return this.getTenant(tenantId);
+  }
+
+  async getTenantBySubscriptionId(subId) {
+    const tenantId = await this.storage.get(`registry:sub:${subId}`);
+    if (!tenantId || typeof tenantId !== 'string') return null;
+    return this.getTenant(tenantId);
+  }
+
+  async claimBillingEvent(eventId) {
+    const key = `billing:event:${eventId}`;
+    const existing = await this.storage.get(key);
+    if (existing) return false;
+    await this.storage.put(key, true);
+    return true;
+  }
+
+  async getUsage(tenantId, monthKey) {
+    const val = await this.storage.get(`usage:${tenantId}:${monthKey}`);
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  }
+
+  async putUsage(tenantId, monthKey, count) {
+    await this.storage.put(`usage:${tenantId}:${monthKey}`, count);
+  }
 }
 
 /**
@@ -121,6 +168,38 @@ export class TenantApprovalDurableObject {
           const verification = await this._runSerialized((s) => s.verifyTenantLedger(tenantId));
           return Response.json(verification, { status: 200 });
         }
+        case '/register-tenant': {
+          const record = await this._runSerialized((s) => s.registerTenant(body.record || {}));
+          return Response.json({ record }, { status: 201 });
+        }
+        case '/get-tenant': {
+          const record = await this._runSerialized((s) => s.getTenant(tenantId));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/get-tenant-by-token': {
+          const record = await this._runSerialized((s) => s.getTenantByTokenHash(body.tokenHash));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/get-tenant-by-sub': {
+          const record = await this._runSerialized((s) => s.getTenantBySubscriptionId(body.subscriptionId));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/update-tenant-status': {
+          const record = await this._runSerialized((s) => s.updateTenantStatus(tenantId, body.updates || {}));
+          return Response.json({ record }, { status: 200 });
+        }
+        case '/claim-billing-event': {
+          const claimed = await this._runSerialized((s) => s.claimBillingEvent(body.eventId));
+          return Response.json({ claimed }, { status: 200 });
+        }
+        case '/get-usage': {
+          const usage = await this._runSerialized((s) => s.getMonthlyUsage(tenantId, body.monthKey));
+          return Response.json(usage, { status: 200 });
+        }
+        case '/consume-quota': {
+          const quota = await this._runSerialized((s) => s.consumeMonthlyQuota(tenantId, body.monthlyLimit));
+          return Response.json(quota, { status: 200 });
+        }
         default:
           return Response.json({ error: 'Not found' }, { status: 404 });
       }
@@ -143,13 +222,13 @@ export class DurableObjectApprovalStore {
     this.namespace = namespace;
   }
 
-  async _call(tenantId, path, payload) {
-    const id = this.namespace.idFromName(`tenant:${tenantId}`);
+  async _callNamed(objectName, path, payload) {
+    const id = this.namespace.idFromName(objectName);
     const stub = this.namespace.get(id);
     const res = await stub.fetch(`https://do.internal${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ tenantId, ...payload }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -158,6 +237,10 @@ export class DurableObjectApprovalStore {
       throw err;
     }
     return data;
+  }
+
+  async _call(tenantId, path, payload) {
+    return this._callNamed(`tenant:${tenantId}`, path, { tenantId, ...payload });
   }
 
   async createTicket(tenantId, params) {
@@ -194,6 +277,44 @@ export class DurableObjectApprovalStore {
 
   async verifyTenantLedger(tenantId) {
     return this._call(tenantId, '/verify-ledger', {});
+  }
+
+  async registerTenant(record) {
+    const { record: saved } = await this._callNamed('__registry__', '/register-tenant', { record });
+    return saved;
+  }
+
+  async getTenant(tenantId) {
+    const { record } = await this._callNamed('__registry__', '/get-tenant', { tenantId });
+    return record;
+  }
+
+  async getTenantByTokenHash(tokenHash) {
+    const { record } = await this._callNamed('__registry__', '/get-tenant-by-token', { tokenHash });
+    return record;
+  }
+
+  async getTenantBySubscriptionId(subscriptionId) {
+    const { record } = await this._callNamed('__registry__', '/get-tenant-by-sub', { subscriptionId });
+    return record;
+  }
+
+  async updateTenantStatus(tenantId, updates = {}) {
+    const { record } = await this._callNamed('__registry__', '/update-tenant-status', { tenantId, updates });
+    return record;
+  }
+
+  async claimBillingEvent(eventId) {
+    const { claimed } = await this._callNamed('__registry__', '/claim-billing-event', { eventId });
+    return claimed;
+  }
+
+  async getMonthlyUsage(tenantId, monthKey) {
+    return this._call(tenantId, '/get-usage', { monthKey });
+  }
+
+  async consumeMonthlyQuota(tenantId, monthlyLimit) {
+    return this._call(tenantId, '/consume-quota', { monthlyLimit });
   }
 
   get(tenantId, id) {

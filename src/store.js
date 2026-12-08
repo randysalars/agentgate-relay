@@ -21,6 +21,10 @@ const MAX_TTL_MS = 86400000;
 const DEFAULT_KV_TICKET_RETENTION_SEC = 86400; // keep decided/expired KV tickets 24h for audit lookup
 const MAX_LEDGER_ENTRIES = 5000;
 
+function currentMonthKey(nowMs) {
+  return new Date(nowMs).toISOString().slice(0, 7); // YYYY-MM
+}
+
 function assertValidTenantId(tenantId) {
   if (typeof tenantId !== 'string' || !TENANT_ID_RE.test(tenantId)) {
     const err = new Error('Invalid tenantId');
@@ -374,6 +378,104 @@ export class BaseApprovalStore {
     };
   }
 
+  async registerTenant({
+    tenantId,
+    tokenHash,
+    plan = 'team',
+    monthlyLimit = 10000,
+    status = 'active',
+    stripeCustomerId = null,
+    stripeSubscriptionId = null,
+    slackWebhookUrl = null,
+    slackTeamId = null,
+    customerEmail = null,
+  }) {
+    assertValidTenantId(tenantId);
+    if (typeof tokenHash !== 'string' || !SHA256_HEX_RE.test(tokenHash)) {
+      const err = new Error('Invalid tokenHash');
+      err.status = 400;
+      throw err;
+    }
+    const nowIso = new Date(this.nowFn()).toISOString();
+    const record = {
+      tenantId,
+      tokenHash,
+      plan: String(plan || 'team'),
+      monthlyLimit: Number.isFinite(Number(monthlyLimit)) && Number(monthlyLimit) > 0 ? Math.floor(Number(monthlyLimit)) : 10000,
+      status: String(status || 'active'),
+      stripeCustomerId: stripeCustomerId ? String(stripeCustomerId) : null,
+      stripeSubscriptionId: stripeSubscriptionId ? String(stripeSubscriptionId) : null,
+      slackWebhookUrl: slackWebhookUrl ? String(slackWebhookUrl) : null,
+      slackTeamId: slackTeamId ? String(slackTeamId) : null,
+      customerEmail: customerEmail ? redactSecrets(String(customerEmail)) : null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await this.backend.putTenant(record);
+    return { ...record };
+  }
+
+  async getTenant(tenantId) {
+    assertValidTenantId(tenantId);
+    return this.backend.getTenant(tenantId);
+  }
+
+  async getTenantByTokenHash(tokenHash) {
+    if (typeof tokenHash !== 'string' || !SHA256_HEX_RE.test(tokenHash)) {
+      return null;
+    }
+    return this.backend.getTenantByTokenHash(tokenHash);
+  }
+
+  async getTenantBySubscriptionId(subscriptionId) {
+    if (typeof subscriptionId !== 'string' || subscriptionId.trim().length === 0) {
+      return null;
+    }
+    return this.backend.getTenantBySubscriptionId(subscriptionId.trim());
+  }
+
+  async updateTenantStatus(tenantId, { status, plan, monthlyLimit } = {}) {
+    assertValidTenantId(tenantId);
+    const existing = await this.backend.getTenant(tenantId);
+    if (!existing) return null;
+    const updated = {
+      ...existing,
+      ...(status ? { status: String(status) } : {}),
+      ...(plan ? { plan: String(plan) } : {}),
+      ...(Number.isFinite(Number(monthlyLimit)) && Number(monthlyLimit) > 0
+        ? { monthlyLimit: Math.floor(Number(monthlyLimit)) }
+        : {}),
+      updatedAt: new Date(this.nowFn()).toISOString(),
+    };
+    await this.backend.putTenant(updated);
+    return { ...updated };
+  }
+
+  async claimBillingEvent(eventId) {
+    if (typeof eventId !== 'string' || eventId.trim().length === 0) {
+      return false;
+    }
+    return this.backend.claimBillingEvent(eventId.trim());
+  }
+
+  async getMonthlyUsage(tenantId, monthKey = currentMonthKey(this.nowFn())) {
+    assertValidTenantId(tenantId);
+    const count = await this.backend.getUsage(tenantId, monthKey);
+    return { month: monthKey, ticketsUsed: count };
+  }
+
+  async consumeMonthlyQuota(tenantId, monthlyLimit) {
+    assertValidTenantId(tenantId);
+    const monthKey = currentMonthKey(this.nowFn());
+    const current = await this.backend.getUsage(tenantId, monthKey);
+    if (Number.isFinite(monthlyLimit) && monthlyLimit > 0 && current >= monthlyLimit) {
+      return { ok: false, month: monthKey, ticketsUsed: current, monthlyLimit };
+    }
+    const next = current + 1;
+    await this.backend.putUsage(tenantId, monthKey, next);
+    return { ok: true, month: monthKey, ticketsUsed: next, monthlyLimit: monthlyLimit ?? null };
+  }
+
   // Ergonomic aliases
   get(tenantId, id) {
     return this.getTicket(tenantId, id);
@@ -400,6 +502,11 @@ class MemoryBackend {
   constructor() {
     this.ticketsByTenant = new Map();
     this.ledgerByTenant = new Map();
+    this.tenants = new Map();
+    this.tenantByTokenHash = new Map();
+    this.tenantBySubscriptionId = new Map();
+    this.billingEvents = new Set();
+    this.usageByTenantMonth = new Map();
   }
 
   _tenantTicketMap(tenantId) {
@@ -437,6 +544,47 @@ class MemoryBackend {
       tenantId,
       entries.map((e) => ({ ...e })),
     );
+  }
+
+  async putTenant(record) {
+    const prev = this.tenants.get(record.tenantId);
+    if (prev && prev.tokenHash && prev.tokenHash !== record.tokenHash) {
+      this.tenantByTokenHash.delete(prev.tokenHash);
+    }
+    this.tenants.set(record.tenantId, { ...record });
+    this.tenantByTokenHash.set(record.tokenHash, record.tenantId);
+    if (record.stripeSubscriptionId) {
+      this.tenantBySubscriptionId.set(record.stripeSubscriptionId, record.tenantId);
+    }
+  }
+
+  async getTenant(tenantId) {
+    const t = this.tenants.get(tenantId);
+    return t ? { ...t } : null;
+  }
+
+  async getTenantByTokenHash(tokenHash) {
+    const tenantId = this.tenantByTokenHash.get(tokenHash);
+    return tenantId ? this.getTenant(tenantId) : null;
+  }
+
+  async getTenantBySubscriptionId(subId) {
+    const tenantId = this.tenantBySubscriptionId.get(subId);
+    return tenantId ? this.getTenant(tenantId) : null;
+  }
+
+  async claimBillingEvent(eventId) {
+    if (this.billingEvents.has(eventId)) return false;
+    this.billingEvents.add(eventId);
+    return true;
+  }
+
+  async getUsage(tenantId, monthKey) {
+    return this.usageByTenantMonth.get(`${tenantId}:${monthKey}`) || 0;
+  }
+
+  async putUsage(tenantId, monthKey, count) {
+    this.usageByTenantMonth.set(`${tenantId}:${monthKey}`, count);
   }
 }
 
@@ -512,6 +660,50 @@ class KvBackend {
 
   async putLedger(tenantId, entries) {
     await this.kv.put(this._ledgerKey(tenantId), JSON.stringify(entries));
+  }
+
+  async putTenant(record) {
+    await this.kv.put(`registry:tenant:${record.tenantId}`, JSON.stringify(record));
+    await this.kv.put(`registry:token:${record.tokenHash}`, record.tenantId);
+    if (record.stripeSubscriptionId) {
+      await this.kv.put(`registry:sub:${record.stripeSubscriptionId}`, record.tenantId);
+    }
+  }
+
+  async getTenant(tenantId) {
+    return this._readJson(`registry:tenant:${tenantId}`);
+  }
+
+  async getTenantByTokenHash(tokenHash) {
+    const tenantId = await this.kv.get(`registry:token:${tokenHash}`);
+    if (!tenantId || typeof tenantId !== 'string') return null;
+    return this.getTenant(tenantId);
+  }
+
+  async getTenantBySubscriptionId(subId) {
+    const tenantId = await this.kv.get(`registry:sub:${subId}`);
+    if (!tenantId || typeof tenantId !== 'string') return null;
+    return this.getTenant(tenantId);
+  }
+
+  async claimBillingEvent(eventId) {
+    const key = `billing:event:${eventId}`;
+    const existing = await this.kv.get(key);
+    if (existing !== null && existing !== undefined) return false;
+    await this.kv.put(key, '1', { expirationTtl: 60 * 60 * 24 * 30 });
+    return true;
+  }
+
+  async getUsage(tenantId, monthKey) {
+    const raw = await this.kv.get(`usage:${tenantId}:${monthKey}`);
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+  }
+
+  async putUsage(tenantId, monthKey, count) {
+    await this.kv.put(`usage:${tenantId}:${monthKey}`, String(count), {
+      expirationTtl: 60 * 60 * 24 * 62,
+    });
   }
 }
 

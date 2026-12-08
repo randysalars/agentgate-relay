@@ -3,10 +3,19 @@
  */
 
 import {
+  PLAN_LIMITS,
+  generateTenantCredentials,
+  resolvePlanFromStripeObject,
+  verifyStripeSignature,
+} from './billing.js';
+import { DurableObjectApprovalStore, TenantApprovalDurableObject } from './durable-object.js';
+import {
   FixedWindowRateLimiter,
   MAX_BODY_BYTES,
+  authenticateAdminBearer,
   authenticateBearer,
   readBoundedText,
+  sha256Hex,
   validateHttpsWebhookUrl,
   verifySlackSignature,
 } from './security.js';
@@ -18,7 +27,6 @@ import {
   signSlackActionMac,
   verifySlackActionMac,
 } from './slack.js';
-import { DurableObjectApprovalStore, TenantApprovalDurableObject } from './durable-object.js';
 import { KvApprovalStore, MemoryApprovalStore } from './store.js';
 
 export { TenantApprovalDurableObject };
@@ -304,8 +312,174 @@ export function createRelayApp({
             );
           }
 
+          // Stripe Checkout / Subscription lifecycle webhook (HMAC-SHA256 + 300s replay guard)
+          if (method === 'POST' && pathname === '/v1/billing/stripe-webhook') {
+            const webhookSecret = env?.STRIPE_WEBHOOK_SECRET;
+            if (typeof webhookSecret !== 'string' || webhookSecret.trim().length === 0) {
+              return jsonResponse({ error: 'Stripe webhook secret not configured' }, 503);
+            }
+
+            const rawBody = await readBoundedText(request, MAX_BODY_BYTES);
+            const sigCheck = await verifyStripeSignature({
+              rawBody,
+              signatureHeader: request.headers.get('stripe-signature') ?? '',
+              webhookSecret,
+              nowSec: Math.floor(nowMs / 1000),
+            });
+            if (!sigCheck.ok) {
+              return jsonResponse({ error: sigCheck.error }, 401);
+            }
+
+            let event;
+            try {
+              event = JSON.parse(rawBody);
+            } catch {
+              return jsonResponse({ error: 'Malformed Stripe event JSON' }, 400);
+            }
+            if (!event || typeof event !== 'object' || typeof event.id !== 'string' || typeof event.type !== 'string') {
+              return jsonResponse({ error: 'Invalid Stripe event payload' }, 400);
+            }
+
+            const activeStore = resolveStore(env);
+            const claimed = await activeStore.claimBillingEvent(event.id);
+            if (!claimed) {
+              return jsonResponse({ ok: true, duplicate: true }, 200);
+            }
+
+            const dataObj = event.data?.object || {};
+            if (event.type === 'checkout.session.completed') {
+              const { plan, monthlyLimit } = resolvePlanFromStripeObject(dataObj);
+              const creds = generateTenantCredentials();
+              const tokenHash = await sha256Hex(creds.apiToken);
+              const tenant = await activeStore.registerTenant({
+                tenantId: creds.tenantId,
+                tokenHash,
+                plan,
+                monthlyLimit,
+                status: 'active',
+                stripeCustomerId: typeof dataObj.customer === 'string' ? dataObj.customer : null,
+                stripeSubscriptionId: typeof dataObj.subscription === 'string' ? dataObj.subscription : null,
+                customerEmail: dataObj.customer_details?.email || dataObj.customer_email || null,
+              });
+              return jsonResponse(
+                {
+                  ok: true,
+                  provisioned: true,
+                  tenantId: tenant.tenantId,
+                  plan: tenant.plan,
+                  monthlyLimit: tenant.monthlyLimit,
+                },
+                200,
+              );
+            }
+
+            if (
+              event.type === 'customer.subscription.deleted' ||
+              event.type === 'customer.subscription.paused'
+            ) {
+              const subId = typeof dataObj.id === 'string' ? dataObj.id : '';
+              const existing = subId ? await activeStore.getTenantBySubscriptionId(subId) : null;
+              if (existing) {
+                await activeStore.updateTenantStatus(existing.tenantId, { status: 'suspended' });
+              }
+              return jsonResponse({ ok: true, suspended: Boolean(existing) }, 200);
+            }
+
+            if (event.type === 'customer.subscription.updated') {
+              const subId = typeof dataObj.id === 'string' ? dataObj.id : '';
+              const existing = subId ? await activeStore.getTenantBySubscriptionId(subId) : null;
+              if (existing) {
+                const subStatus = String(dataObj.status || '').toLowerCase();
+                const nextStatus = subStatus === 'active' || subStatus === 'trialing' ? 'active' : 'suspended';
+                const { plan, monthlyLimit } = resolvePlanFromStripeObject(dataObj);
+                await activeStore.updateTenantStatus(existing.tenantId, {
+                  status: nextStatus,
+                  plan,
+                  monthlyLimit,
+                });
+              }
+              return jsonResponse({ ok: true, updated: Boolean(existing) }, 200);
+            }
+
+            return jsonResponse({ ok: true, ignored: event.type }, 200);
+          }
+
+          // Operator Admin Tenant Provisioning API (protected by ADMIN_API_TOKEN)
+          if (method === 'POST' && pathname === '/v1/admin/tenants') {
+            const adminAuth = await authenticateAdminBearer(request, env);
+            if (!adminAuth.ok) {
+              return jsonResponse({ error: adminAuth.error }, adminAuth.status);
+            }
+            const bodyResult = await readOptionalJsonBody(request, { allowEmpty: true });
+            if (!bodyResult.ok) {
+              return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+            }
+            const body = bodyResult.value;
+            const plan = body.plan === 'org' ? 'org' : body.plan === 'self_host' ? 'self_host' : 'team';
+            const monthlyLimit =
+              Number.isFinite(Number(body.monthlyLimit)) && Number(body.monthlyLimit) > 0
+                ? Math.floor(Number(body.monthlyLimit))
+                : PLAN_LIMITS[plan];
+            const creds = generateTenantCredentials();
+            const tenantId =
+              typeof body.tenantId === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(body.tenantId.trim())
+                ? body.tenantId.trim()
+                : creds.tenantId;
+            const tokenHash = await sha256Hex(creds.apiToken);
+            const activeStore = resolveStore(env);
+            const record = await activeStore.registerTenant({
+              tenantId,
+              tokenHash,
+              plan,
+              monthlyLimit,
+              status: 'active',
+              slackWebhookUrl: typeof body.slackWebhookUrl === 'string' ? body.slackWebhookUrl.trim() : null,
+              slackTeamId: typeof body.slackTeamId === 'string' ? body.slackTeamId.trim() : null,
+            });
+            return jsonResponse(
+              {
+                tenantId: record.tenantId,
+                apiToken: creds.apiToken,
+                plan: record.plan,
+                monthlyLimit: record.monthlyLimit,
+                status: record.status,
+              },
+              201,
+            );
+          }
+
+          const adminDeleteMatch = /^\/v1\/admin\/tenants\/([^/]+)$/.exec(pathname);
+          if (method === 'DELETE' && adminDeleteMatch) {
+            const adminAuth = await authenticateAdminBearer(request, env);
+            if (!adminAuth.ok) {
+              return jsonResponse({ error: adminAuth.error }, adminAuth.status);
+            }
+            const decoded = safeDecodePathSegment(adminDeleteMatch[1]);
+            if (!decoded.ok) {
+              return jsonResponse({ error: 'Invalid tenant identifier' }, 400);
+            }
+            const activeStore = resolveStore(env);
+            const updated = await activeStore.updateTenantStatus(decoded.value, { status: 'revoked' });
+            if (!updated) {
+              return jsonResponse({ error: 'Tenant not found' }, 404);
+            }
+            return jsonResponse({ ok: true, tenantId: updated.tenantId, status: updated.status }, 200);
+          }
+
           // All remaining /v1/* routes require Bearer authentication
-          const auth = await authenticateBearer(request, env);
+          const hasDynamicRegistry =
+            Boolean(env?.STRIPE_WEBHOOK_SECRET) ||
+            Boolean(env?.ADMIN_API_TOKEN) ||
+            Boolean(env?.APPROVALS_DO);
+          let activeStoreForAuth = null;
+          if (hasDynamicRegistry) {
+            activeStoreForAuth = resolveStore(env);
+          }
+          const auth = await authenticateBearer(request, env, {
+            lookupTokenHash: activeStoreForAuth && typeof activeStoreForAuth.getTenantByTokenHash === 'function'
+              ? (hash) => activeStoreForAuth.getTenantByTokenHash(hash)
+              : null,
+          });
           if (!auth.ok) {
             return jsonResponse({ error: auth.error }, auth.status);
           }
@@ -320,7 +494,26 @@ export function createRelayApp({
             );
           }
 
-          const activeStore = resolveStore(env);
+          const activeStore = activeStoreForAuth || resolveStore(env);
+
+          // GET /v1/usage
+          if (method === 'GET' && pathname === '/v1/usage') {
+            const usage =
+              typeof activeStore.getMonthlyUsage === 'function'
+                ? await activeStore.getMonthlyUsage(tenantId)
+                : { month: new Date(nowMs).toISOString().slice(0, 7), ticketsUsed: 0 };
+            return jsonResponse(
+              {
+                tenantId,
+                plan: auth.plan || 'self_host',
+                status: 'active',
+                month: usage.month,
+                ticketsUsed: usage.ticketsUsed,
+                monthlyLimit: auth.monthlyLimit ?? null,
+              },
+              200,
+            );
+          }
 
           // POST /v1/approvals
           if (method === 'POST' && pathname === '/v1/approvals') {
@@ -339,6 +532,21 @@ export function createRelayApp({
               }
             }
 
+            if (auth.monthlyLimit && typeof activeStore.consumeMonthlyQuota === 'function') {
+              const quota = await activeStore.consumeMonthlyQuota(tenantId, auth.monthlyLimit);
+              if (!quota.ok) {
+                return jsonResponse(
+                  {
+                    error: 'Monthly ticket quota exceeded',
+                    month: quota.month,
+                    ticketsUsed: quota.ticketsUsed,
+                    monthlyLimit: quota.monthlyLimit,
+                  },
+                  429,
+                );
+              }
+            }
+
             const ticket = await activeStore.createTicket(tenantId, {
               toolName: body.toolName.trim(),
               args: body.args ?? {},
@@ -349,7 +557,11 @@ export function createRelayApp({
               callbackUrl: body.callbackUrl ?? null,
             });
 
-            const slackWebhookUrl = resolveTenantSlackWebhookUrl(env, tenantId);
+            const tenantRecord =
+              auth.source === 'registry' && typeof activeStore.getTenant === 'function'
+                ? await activeStore.getTenant(tenantId)
+                : null;
+            const slackWebhookUrl = tenantRecord?.slackWebhookUrl || resolveTenantSlackWebhookUrl(env, tenantId);
             if (slackWebhookUrl) {
               const actionMac =
                 typeof env?.SLACK_SIGNING_SECRET === 'string' && env.SLACK_SIGNING_SECRET.trim().length > 0
