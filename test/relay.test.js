@@ -95,7 +95,7 @@ test('GET /health is public and includes security headers', async () => {
   assert.deepEqual(data, {
     status: 'ok',
     service: 'agentgate-relay',
-    version: '0.1.0',
+    version: '0.1.1',
   });
 });
 

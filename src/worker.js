@@ -199,7 +199,7 @@ export function createRelayApp({
           return jsonResponse({
             status: 'ok',
             service: 'agentgate-relay',
-            version: '0.1.0',
+            version: '0.1.1',
           });
         }
 
