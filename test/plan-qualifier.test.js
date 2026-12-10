@@ -179,7 +179,7 @@ test('formatRelayPlanMarkdown renders onboarding next steps and sanitizes untrus
   assert.match(cleanMarkdown, /https:\/\/github\.com\/randysalars\/agentgate-relay\/issues\/new/);
   assert.match(
     cleanMarkdown,
-    /agentgate proxy --enable-approvals --approval-webhook https:\/\/your-agentgate-relay\.workers\.dev\/v1\/approvals/,
+    /proxy --mode http --upstream-url http:\/\/127\.0\.0\.1:3000\/mcp --approval-relay https:\/\/your-agentgate-relay\.workers\.dev --approval-relay-token-env RELAY_API_TOKEN/,
   );
 
   const untrustedMarkdown = formatRelayPlanMarkdown({

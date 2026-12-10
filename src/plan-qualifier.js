@@ -194,6 +194,6 @@ export function formatRelayPlanMarkdown(result) {
     `- **Plan:** ${planName} (${priceLabel})`,
     `- **URL:** ${checkoutUrl}`,
     `- **Rationale:** ${rationale}`,
-    '- **Next Step:** Run `agentgate proxy --enable-approvals --approval-webhook https://your-agentgate-relay.workers.dev/v1/approvals` and verify ledger exports with `GET /v1/ledger?format=jsonl`.',
+    '- **Next Step:** Run `npx git+https://github.com/randysalars/agentgate-cli.git proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --approval-relay https://your-agentgate-relay.workers.dev --approval-relay-token-env RELAY_API_TOKEN` and verify ledger exports with `GET /v1/ledger?format=jsonl`.',
   ].join('\n');
 }

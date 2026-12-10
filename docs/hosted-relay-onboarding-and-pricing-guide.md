@@ -75,10 +75,6 @@ curl -fsS \
    - Managed Team or Org: open an early-access request at `https://github.com/randysalars/agentgate-relay/issues/new`.
 2. **Connect `agentgate proxy`:**
    ```bash
-   agentgate proxy --enable-approvals --approval-webhook https://your-agentgate-relay.workers.dev/v1/approvals
-   ```
-   When running directly from source via `agentgate-cli`:
-   ```bash
    npx git+https://github.com/randysalars/agentgate-cli.git proxy \
      --mode http \
      --upstream-url http://127.0.0.1:3000/mcp \
