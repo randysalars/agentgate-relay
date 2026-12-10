@@ -72,6 +72,7 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
 - **MIT Self-Hosted:** Free open-core codebase. Deploy directly to your own Cloudflare account.
 - **Hosted Team Relay ($49/mo):** Managed Cloudflare Edge relay, KV persistence, Slack Block Kit routing, 30-day hash-chained ledger retention, and email onboarding.
 - **Hosted Org Relay ($199/mo):** Multi-tenant routing, 90-day tamper-evident audit exports, priority onboarding, and custom policy packs.
+- **Onboarding & Pricing Guide:** See [docs/hosted-relay-onboarding-and-pricing-guide.md](docs/hosted-relay-onboarding-and-pricing-guide.md) for plan qualification, Slack HMAC setup, and compliance ledger exports.
 
 ## License
 
