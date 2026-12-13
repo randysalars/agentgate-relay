@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyStripeSignature } from '../src/billing.js';
+import { PLAN_LIMITS, resolvePlanFromStripeObject, verifyStripeSignature } from '../src/billing.js';
 import { TenantApprovalDurableObject } from '../src/durable-object.js';
 import { hmacSha256Hex } from '../src/security.js';
 import { createRelayApp } from '../src/worker.js';
@@ -361,4 +361,117 @@ test('Full self-service SaaS lifecycle: Stripe checkout -> single-use claim -> S
   );
   assert.equal(newTokRes.status, 200);
   assert.equal((await newTokRes.json()).ticketsUsed, 1);
+});
+
+test('resolvePlanFromStripeObject resolves enterprise ($999/mo), org ($199/mo), and team ($49/mo) tiers', () => {
+  assert.equal(PLAN_LIMITS.self_host, Number.MAX_SAFE_INTEGER);
+  assert.equal(PLAN_LIMITS.team, 10_000);
+  assert.equal(PLAN_LIMITS.org, 100_000);
+  assert.equal(PLAN_LIMITS.enterprise, 1_000_000);
+
+  assert.deepEqual(resolvePlanFromStripeObject({ metadata: { plan: 'enterprise' }, amount_total: 4900 }), {
+    plan: 'enterprise',
+    monthlyLimit: 1_000_000,
+  });
+  assert.deepEqual(resolvePlanFromStripeObject({ metadata: { tier: 'Enterprise' } }), {
+    plan: 'enterprise',
+    monthlyLimit: 1_000_000,
+  });
+  assert.deepEqual(resolvePlanFromStripeObject({ amount_total: 99_900 }), {
+    plan: 'enterprise',
+    monthlyLimit: 1_000_000,
+  });
+  assert.deepEqual(resolvePlanFromStripeObject({ items: { data: [{ price: { unit_amount: 99_900 } }] } }), {
+    plan: 'enterprise',
+    monthlyLimit: 1_000_000,
+  });
+
+  assert.deepEqual(resolvePlanFromStripeObject({ metadata: { plan: 'org' } }), {
+    plan: 'org',
+    monthlyLimit: 100_000,
+  });
+  assert.deepEqual(resolvePlanFromStripeObject({ amount_total: 19_900 }), {
+    plan: 'org',
+    monthlyLimit: 100_000,
+  });
+
+  assert.deepEqual(resolvePlanFromStripeObject({ metadata: { plan: 'team' }, amount_total: 99_900 }), {
+    plan: 'team',
+    monthlyLimit: 10_000,
+  });
+  assert.deepEqual(resolvePlanFromStripeObject({ amount_total: 4_900 }), {
+    plan: 'team',
+    monthlyLimit: 10_000,
+  });
+});
+
+test('Stripe webhook and Admin API provision enterprise tenants with 1,000,000 monthly quota', async () => {
+  const nowMs = 1_750_000_000_000;
+  const nowSec = Math.floor(nowMs / 1000);
+  const stripeSecret = 'whsec_enterprise_test_999';
+  const ns = createMockDoNamespace();
+  const app = createRelayApp({ nowFn: () => nowMs });
+  const env = {
+    APPROVALS_DO: ns,
+    STRIPE_WEBHOOK_SECRET: stripeSecret,
+    ADMIN_API_TOKEN: 'admin-ent-secret-999',
+  };
+
+  const checkoutEvt = {
+    id: 'evt_ent_1',
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_ent_a1b2c3d4',
+        customer: 'cus_ent_1',
+        subscription: 'sub_ent_1',
+        amount_total: 99900,
+        customer_details: { email: 'ciso@enterprise.example' },
+      },
+    },
+  };
+
+  const hookRes = await app.fetch(await makeStripeWebhookRequest(checkoutEvt, stripeSecret, nowSec), env);
+  assert.equal(hookRes.status, 200);
+  const hookBody = await hookRes.json();
+  assert.equal(hookBody.provisioned, true);
+  assert.equal(hookBody.plan, 'enterprise');
+  assert.equal(hookBody.monthlyLimit, 1_000_000);
+
+  const claimRes = await app.fetch(
+    new Request('https://relay.example/v1/billing/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'cs_ent_a1b2c3d4', email: 'ciso@enterprise.example' }),
+    }),
+    env,
+  );
+  assert.equal(claimRes.status, 200);
+  const claimed = await claimRes.json();
+  assert.equal(claimed.plan, 'enterprise');
+  assert.equal(claimed.monthlyLimit, 1_000_000);
+
+  const usageRes = await app.fetch(
+    new Request('https://relay.example/v1/usage', {
+      headers: { Authorization: `Bearer ${claimed.apiToken}` },
+    }),
+    env,
+  );
+  assert.equal(usageRes.status, 200);
+  const usage = await usageRes.json();
+  assert.equal(usage.plan, 'enterprise');
+  assert.equal(usage.monthlyLimit, 1_000_000);
+
+  const adminEntRes = await app.fetch(
+    new Request('https://relay.example/v1/admin/tenants', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-ent-secret-999', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenantId: 'ent_admin_1', plan: 'enterprise' }),
+    }),
+    env,
+  );
+  assert.equal(adminEntRes.status, 201);
+  const adminEnt = await adminEntRes.json();
+  assert.equal(adminEnt.plan, 'enterprise');
+  assert.equal(adminEnt.monthlyLimit, 1_000_000);
 });

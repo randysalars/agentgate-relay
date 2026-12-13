@@ -11,6 +11,7 @@ export const PLAN_LIMITS = Object.freeze({
   self_host: Number.MAX_SAFE_INTEGER,
   team: 10_000,
   org: 100_000,
+  enterprise: 1_000_000,
 });
 
 /**
@@ -83,7 +84,10 @@ export async function verifyStripeSignature({
  */
 export function resolvePlanFromStripeObject(obj) {
   const metaPlan = String(obj?.metadata?.plan || obj?.metadata?.tier || '').trim().toLowerCase();
-  if (metaPlan === 'org' || metaPlan === 'enterprise') {
+  if (metaPlan === 'enterprise') {
+    return { plan: 'enterprise', monthlyLimit: PLAN_LIMITS.enterprise };
+  }
+  if (metaPlan === 'org') {
     return { plan: 'org', monthlyLimit: PLAN_LIMITS.org };
   }
   if (metaPlan === 'team') {
@@ -96,6 +100,9 @@ export function resolvePlanFromStripeObject(obj) {
       obj?.plan?.amount ??
       0,
   );
+  if (Number.isFinite(amountCents) && amountCents >= 99_900) {
+    return { plan: 'enterprise', monthlyLimit: PLAN_LIMITS.enterprise };
+  }
   if (Number.isFinite(amountCents) && amountCents >= 19_900) {
     return { plan: 'org', monthlyLimit: PLAN_LIMITS.org };
   }

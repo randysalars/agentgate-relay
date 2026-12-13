@@ -8,6 +8,7 @@ import {
   resolvePlanFromStripeObject,
   verifyStripeSignature,
 } from './billing.js';
+import { buildComplianceReport, formatComplianceReportMarkdown } from './compliance.js';
 import { DurableObjectApprovalStore, TenantApprovalDurableObject } from './durable-object.js';
 import {
   FixedWindowRateLimiter,
@@ -57,6 +58,16 @@ function ndjsonResponse(entries, status = 200) {
     status,
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+function markdownResponse(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
       ...SECURITY_HEADERS,
     },
   });
@@ -518,7 +529,7 @@ export function createRelayApp({
               return jsonResponse({ error: bodyResult.error }, bodyResult.status);
             }
             const body = bodyResult.value;
-            const plan = body.plan === 'org' ? 'org' : body.plan === 'self_host' ? 'self_host' : 'team';
+            const plan = Object.hasOwn(PLAN_LIMITS, body.plan) ? body.plan : 'team';
             const monthlyLimit =
               Number.isFinite(Number(body.monthlyLimit)) && Number(body.monthlyLimit) > 0
                 ? Math.floor(Number(body.monthlyLimit))
@@ -776,6 +787,27 @@ export function createRelayApp({
               verified: verification.verified,
               entries,
             }, 200);
+          }
+
+          // GET /v1/compliance/report
+          if (method === 'GET' && pathname === '/v1/compliance/report') {
+            const [entries, verification, tickets] = await Promise.all([
+              activeStore.listLedger(tenantId),
+              activeStore.verifyTenantLedger(tenantId),
+              activeStore.listTickets(tenantId),
+            ]);
+            const report = await buildComplianceReport({
+              tenantId,
+              plan: auth.plan || 'self_host',
+              nowMs,
+              entries,
+              verification,
+              tickets,
+            });
+            if (String(url.searchParams.get('format') || '').toLowerCase() === 'markdown') {
+              return markdownResponse(formatComplianceReportMarkdown(report), 200);
+            }
+            return jsonResponse(report, 200);
           }
 
           // /v1/approvals/:id and /v1/approvals/:id/(approve|deny|consume)
