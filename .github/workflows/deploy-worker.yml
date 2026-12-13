@@ -7,6 +7,7 @@ on:
       - "src/**"
       - "web/**"
       - "wrangler.jsonc"
+      - "wrangler.production.jsonc"
       - ".github/workflows/deploy-worker.yml"
   workflow_dispatch:
 
@@ -34,10 +35,13 @@ jobs:
         if: steps.creds.outputs.ready == 'true'
         uses: actions/checkout@v4
 
+      # Always deploy with the production config so the APPROVALS_DO Durable Object
+      # binding and REQUIRE_PERSISTENT_STORE="true" (fail-closed storage) are applied.
+      # A bare `deploy` would fall back to wrangler.jsonc and silently use in-memory storage.
       - name: Deploy AgentGate Relay to Cloudflare Workers
         if: steps.creds.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+          command: deploy -c wrangler.production.jsonc

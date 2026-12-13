@@ -46,7 +46,7 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
    ```bash
    npm run check
    ```
-2. Configure strongly consistent storage (recommended: bind `TenantApprovalDurableObject` as `APPROVALS_DO` in `wrangler.jsonc` for transactional single-use consumption and race-free hash-chained ledgers) or bind a Workers KV namespace as `APPROVALS_KV` for single-region deployments. Set `REQUIRE_PERSISTENT_STORE = "true"` in production so the Worker fails closed (`503`) if storage is unbound:
+2. Configure strongly consistent storage (recommended: bind `TenantApprovalDurableObject` as `APPROVALS_DO` in `wrangler.production.jsonc` for transactional single-use consumption and race-free hash-chained ledgers) or bind a Workers KV namespace as `APPROVALS_KV` for single-region deployments. Set `REQUIRE_PERSISTENT_STORE = "true"` in production so the Worker fails closed (`503`) if storage is unbound. Both values already live in `wrangler.production.jsonc`, so production deploys inherit them automatically:
    ```bash
    npx wrangler kv namespace create APPROVALS_KV
    ```
@@ -66,6 +66,21 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
    npx wrangler secret put STRIPE_WEBHOOK_SECRET
    npx wrangler secret put ADMIN_API_TOKEN
    ```
+
+### Wrangler Configuration
+
+This repo ships two Wrangler configs, and they are not interchangeable:
+
+- **`wrangler.jsonc` (default):** the config Wrangler loads for a bare `npx wrangler deploy`. It binds only the static `ASSETS` bundle, so the Worker falls back to the in-memory approval store and is **not** fail-closed. Use it for local previews and throwaway demos, not production.
+- **`wrangler.production.jsonc` (production):** everything in the default config plus the `APPROVALS_DO` Durable Object binding and `REQUIRE_PERSISTENT_STORE = "true"`. This is the intended production deploy because it gives transactional single-use consumption, race-free hash-chained ledgers, and a hard `503` when storage is missing.
+
+Deploying a bare `npx wrangler deploy` to production silently downgrades the Worker to ephemeral in-memory storage, so always pass the production config explicitly:
+
+```bash
+npx wrangler deploy -c wrangler.production.jsonc
+```
+
+The `Deploy AgentGate Relay to Cloudflare Workers` GitHub Actions workflow (`.github/workflows/deploy-worker.yml`) follows the same rule and deploys with `-c wrangler.production.jsonc` once the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repo secrets are set.
 
 ## Plans & Support
 
