@@ -114,26 +114,42 @@ export async function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
+let cachedTenantTokensRaw = null;
+let cachedTenantTokensResult = null;
+
 /**
  * Parse single-tenant or multi-tenant relay API tokens from environment bindings.
  */
 export function parseTenantTokens(env) {
-  const tenants = new Map();
   if (!env || typeof env !== 'object') {
-    return { ok: false, tenants };
+    return { ok: false, tenants: new Map() };
   }
 
   if (env.RELAY_TENANT_TOKENS !== undefined && env.RELAY_TENANT_TOKENS !== null && env.RELAY_TENANT_TOKENS !== '') {
+    const isRawString = typeof env.RELAY_TENANT_TOKENS === 'string';
+    if (isRawString && env.RELAY_TENANT_TOKENS === cachedTenantTokensRaw && cachedTenantTokensResult) {
+      return cachedTenantTokensResult;
+    }
+
+    const tenants = new Map();
     let rawMap = env.RELAY_TENANT_TOKENS;
-    if (typeof rawMap === 'string') {
+    if (isRawString) {
       try {
         rawMap = JSON.parse(rawMap);
       } catch {
-        return { ok: false, tenants };
+        const res = { ok: false, tenants };
+        cachedTenantTokensRaw = env.RELAY_TENANT_TOKENS;
+        cachedTenantTokensResult = res;
+        return res;
       }
     }
     if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
-      return { ok: false, tenants };
+      const res = { ok: false, tenants };
+      if (isRawString) {
+        cachedTenantTokensRaw = env.RELAY_TENANT_TOKENS;
+        cachedTenantTokensResult = res;
+      }
+      return res;
     }
     const seenTokens = new Set();
     for (const [tenantId, token] of Object.entries(rawMap)) {
@@ -146,15 +162,26 @@ export function parseTenantTokens(env) {
         const cleanToken = token.trim();
         if (seenTokens.has(cleanToken)) {
           // Reject ambiguous multi-tenant configs where two tenants share a Bearer token
-          return { ok: false, tenants: new Map() };
+          const res = { ok: false, tenants: new Map() };
+          if (isRawString) {
+            cachedTenantTokensRaw = env.RELAY_TENANT_TOKENS;
+            cachedTenantTokensResult = res;
+          }
+          return res;
         }
         seenTokens.add(cleanToken);
         tenants.set(tenantId, cleanToken);
       }
     }
-    return { ok: tenants.size > 0, tenants };
+    const res = { ok: tenants.size > 0, tenants };
+    if (isRawString) {
+      cachedTenantTokensRaw = env.RELAY_TENANT_TOKENS;
+      cachedTenantTokensResult = res;
+    }
+    return res;
   }
 
+  const tenants = new Map();
   if (typeof env.RELAY_API_TOKEN === 'string' && env.RELAY_API_TOKEN.trim().length > 0) {
     tenants.set('default', env.RELAY_API_TOKEN.trim());
     return { ok: true, tenants };
@@ -204,6 +231,7 @@ export async function authenticateBearer(request, env, { lookupTokenHash = null 
         tenantId: tenantRecord.tenantId,
         plan: tenantRecord.plan || 'team',
         monthlyLimit: tenantRecord.monthlyLimit ?? null,
+        slackWebhookUrl: tenantRecord.slackWebhookUrl ?? null,
         source: 'registry',
       };
     }
@@ -292,10 +320,14 @@ export class FixedWindowRateLimiter {
         this.buckets.delete(k);
       }
     }
-    while (this.buckets.size >= this.maxEntries) {
-      const oldestKey = this.buckets.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.buckets.delete(oldestKey);
+    if (this.buckets.size >= this.maxEntries) {
+      const batchEvict = Math.max(1, Math.min(64, Math.floor(this.maxEntries * 0.1)));
+      const targetSize = Math.max(0, this.maxEntries - batchEvict);
+      while (this.buckets.size > targetSize) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
     }
   }
 

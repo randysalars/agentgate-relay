@@ -123,6 +123,13 @@ export class TenantApprovalDurableObject {
     this._serialChain = Promise.resolve();
   }
 
+  _ensureStore() {
+    if (!this.store) {
+      this.store = new BaseApprovalStore(new DurableObjectStorageBackend(this.state.storage));
+    }
+    return this.store;
+  }
+
   async _runSerialized(fn) {
     const run = async () => {
       if (this.state?.storage && typeof this.state.storage.transaction === 'function') {
@@ -131,7 +138,7 @@ export class TenantApprovalDurableObject {
           return fn(txStore);
         });
       }
-      return fn(this.store);
+      return fn(this._ensureStore());
     };
     const next = this._serialChain.then(run, run);
     this._serialChain = next.catch(() => {});
@@ -150,11 +157,11 @@ export class TenantApprovalDurableObject {
           return Response.json({ ticket }, { status: 201 });
         }
         case '/get': {
-          const ticket = await this._runSerialized((s) => s.getTicket(tenantId, body.id));
+          const ticket = await this._ensureStore().getTicket(tenantId, body.id);
           return Response.json({ ticket }, { status: 200 });
         }
         case '/list': {
-          const tickets = await this._runSerialized((s) => s.listTickets(tenantId, body.opts || {}));
+          const tickets = await this._ensureStore().listTickets(tenantId, body.opts || {});
           return Response.json({ tickets }, { status: 200 });
         }
         case '/approve': {
@@ -170,11 +177,11 @@ export class TenantApprovalDurableObject {
           return Response.json(result, { status: 200 });
         }
         case '/ledger': {
-          const entries = await this._runSerialized((s) => s.listLedger(tenantId));
+          const entries = await this._ensureStore().listLedger(tenantId);
           return Response.json({ entries }, { status: 200 });
         }
         case '/verify-ledger': {
-          const verification = await this._runSerialized((s) => s.verifyTenantLedger(tenantId));
+          const verification = await this._ensureStore().verifyTenantLedger(tenantId);
           return Response.json(verification, { status: 200 });
         }
         case '/register-tenant': {
@@ -182,15 +189,15 @@ export class TenantApprovalDurableObject {
           return Response.json({ record }, { status: 201 });
         }
         case '/get-tenant': {
-          const record = await this._runSerialized((s) => s.getTenant(tenantId));
+          const record = await this._ensureStore().getTenant(tenantId);
           return Response.json({ record }, { status: 200 });
         }
         case '/get-tenant-by-token': {
-          const record = await this._runSerialized((s) => s.getTenantByTokenHash(body.tokenHash));
+          const record = await this._ensureStore().getTenantByTokenHash(body.tokenHash);
           return Response.json({ record }, { status: 200 });
         }
         case '/get-tenant-by-sub': {
-          const record = await this._runSerialized((s) => s.getTenantBySubscriptionId(body.subscriptionId));
+          const record = await this._ensureStore().getTenantBySubscriptionId(body.subscriptionId);
           return Response.json({ record }, { status: 200 });
         }
         case '/update-tenant-status': {
@@ -218,7 +225,7 @@ export class TenantApprovalDurableObject {
           return Response.json({ claimed }, { status: 200 });
         }
         case '/get-usage': {
-          const usage = await this._runSerialized((s) => s.getMonthlyUsage(tenantId, body.monthKey));
+          const usage = await this._ensureStore().getMonthlyUsage(tenantId, body.monthKey);
           return Response.json(usage, { status: 200 });
         }
         case '/consume-quota': {

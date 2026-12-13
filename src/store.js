@@ -739,15 +739,24 @@ class KvBackend {
     const prefix = this._ticketPrefix(tenantId);
     const tickets = [];
     let cursor;
+    const BATCH_SIZE = 16;
 
     do {
       const page = await this.kv.list(cursor ? { prefix, cursor } : { prefix });
       const keys = Array.isArray(page?.keys) ? page.keys : [];
+      const keyNames = [];
       for (const entry of keys) {
         const keyName = typeof entry === 'string' ? entry : entry?.name;
-        if (!keyName || !keyName.startsWith(prefix)) continue;
-        const ticket = await this._readJson(keyName);
-        if (ticket) tickets.push(ticket);
+        if (keyName && keyName.startsWith(prefix)) {
+          keyNames.push(keyName);
+        }
+      }
+      for (let i = 0; i < keyNames.length; i += BATCH_SIZE) {
+        const batch = keyNames.slice(i, i + BATCH_SIZE);
+        const batchTickets = await Promise.all(batch.map((keyName) => this._readJson(keyName)));
+        for (const ticket of batchTickets) {
+          if (ticket) tickets.push(ticket);
+        }
       }
       cursor = page && page.list_complete === false ? page.cursor : undefined;
     } while (cursor);

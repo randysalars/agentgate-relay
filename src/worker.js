@@ -86,8 +86,23 @@ function parseJsonObjectEnv(raw) {
   return obj;
 }
 
+let cachedSlackWebhooksRaw = null;
+let cachedSlackWebhooksMap = null;
+
 function resolveTenantSlackWebhookUrl(env, tenantId) {
-  const tenantMap = parseJsonObjectEnv(env?.SLACK_TENANT_WEBHOOKS);
+  const raw = env?.SLACK_TENANT_WEBHOOKS;
+  let tenantMap;
+  if (typeof raw === 'string') {
+    if (raw === cachedSlackWebhooksRaw) {
+      tenantMap = cachedSlackWebhooksMap;
+    } else {
+      tenantMap = parseJsonObjectEnv(raw);
+      cachedSlackWebhooksRaw = raw;
+      cachedSlackWebhooksMap = tenantMap;
+    }
+  } else {
+    tenantMap = parseJsonObjectEnv(raw);
+  }
   if (tenantMap && typeof tenantMap[tenantId] === 'string' && tenantMap[tenantId].trim().length > 0) {
     return tenantMap[tenantId].trim();
   }
@@ -718,11 +733,7 @@ export function createRelayApp({
               callbackUrl: body.callbackUrl ?? null,
             });
 
-            const tenantRecord =
-              auth.source === 'registry' && typeof activeStore.getTenant === 'function'
-                ? await activeStore.getTenant(tenantId)
-                : null;
-            const slackWebhookUrl = tenantRecord?.slackWebhookUrl || resolveTenantSlackWebhookUrl(env, tenantId);
+            const slackWebhookUrl = auth.slackWebhookUrl || resolveTenantSlackWebhookUrl(env, tenantId);
             if (slackWebhookUrl) {
               const actionMac =
                 typeof env?.SLACK_SIGNING_SECRET === 'string' && env.SLACK_SIGNING_SECRET.trim().length > 0
