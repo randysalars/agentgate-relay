@@ -21,7 +21,7 @@ function extractWebSaasCheckoutLinks() {
 
   const block = match[1];
   const links = {};
-  for (const key of ['selfHost', 'team', 'org']) {
+  for (const key of ['selfHost', 'team', 'org', 'enterprise']) {
     const entry = block.match(new RegExp(`${key}:\\s*'([^']+)'`));
     assert.ok(entry, `Expected ${key} link in web/app.js SAAS_CHECKOUT_LINKS`);
     links[key] = entry[1];
@@ -29,45 +29,60 @@ function extractWebSaasCheckoutLinks() {
   return links;
 }
 
+const LIVE_ENTERPRISE_STRIPE_URL = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
+
 test('RELAY_PLANS maintains exact URL parity with web/app.js SAAS_CHECKOUT_LINKS', () => {
   const webLinks = extractWebSaasCheckoutLinks();
 
   assert.equal(RELAY_PLANS.selfHost.checkoutUrl, webLinks.selfHost);
   assert.equal(RELAY_PLANS.team.checkoutUrl, webLinks.team);
   assert.equal(RELAY_PLANS.org.checkoutUrl, webLinks.org);
+  assert.equal(RELAY_PLANS.enterprise.checkoutUrl, webLinks.enterprise);
+  assert.equal(RELAY_PLANS.enterprise.checkoutUrl, LIVE_ENTERPRISE_STRIPE_URL);
 
   assert.equal(RELAY_PLANS.selfHost.monthlyPriceUsd, 0);
   assert.equal(RELAY_PLANS.team.monthlyPriceUsd, 49);
   assert.equal(RELAY_PLANS.org.monthlyPriceUsd, 199);
+  assert.equal(RELAY_PLANS.enterprise.monthlyPriceUsd, 999);
+  assert.equal(RELAY_PLANS.enterprise.monthlyTicketLimit, 1_000_000);
+  assert.equal(RELAY_PLANS.enterprise.complianceReport, true);
 
   assert.ok(Object.isFrozen(RELAY_PLANS));
   assert.ok(Object.isFrozen(RELAY_PLANS.selfHost));
   assert.ok(Object.isFrozen(RELAY_PLANS.team));
   assert.ok(Object.isFrozen(RELAY_PLANS.org));
+  assert.ok(Object.isFrozen(RELAY_PLANS.enterprise));
 });
 
-test('Phase 9 artifacts contain zero Stripe checkout URLs, zero em dashes, and zero standalone dividers', () => {
-  const forbiddenCheckoutDomain = ['buy', 'stripe', 'com'].join('.');
-  const forbiddenCheckoutPattern = new RegExp(forbiddenCheckoutDomain.replace(/\./g, '\\.'), 'i');
+test('Phase 9 artifacts contain zero unprovisioned Stripe checkout URLs, zero em dashes, and zero standalone dividers', () => {
+  const stripeDomainPattern = /https?:\/\/buy\.stripe\.com\/[^\s'"`)]+/gi;
 
-  const filesToCheck = [
+  for (const filePath of [
     path.join(REPO_ROOT, 'src', 'plan-qualifier.js'),
     path.join(REPO_ROOT, 'test', 'plan-qualifier.test.js'),
-    path.join(REPO_ROOT, 'docs', 'hosted-relay-onboarding-and-pricing-guide.md'),
-  ];
-
-  for (const filePath of filesToCheck) {
+  ]) {
     const content = fs.readFileSync(filePath, 'utf8');
-    assert.doesNotMatch(
-      content,
-      forbiddenCheckoutPattern,
-      `${path.relative(REPO_ROOT, filePath)} must not reference unprovisioned checkout domain`,
-    );
+    const matches = content.match(stripeDomainPattern) || [];
+    for (const url of matches) {
+      assert.equal(
+        url,
+        LIVE_ENTERPRISE_STRIPE_URL,
+        `${path.relative(REPO_ROOT, filePath)} must only reference provisioned Enterprise Stripe URL`,
+      );
+    }
   }
+
+  const forbiddenCheckoutPattern = new RegExp(['buy', 'stripe', 'com'].join('\\.'), 'i');
+  const guidePath = path.join(REPO_ROOT, 'docs', 'hosted-relay-onboarding-and-pricing-guide.md');
+  assert.doesNotMatch(
+    fs.readFileSync(guidePath, 'utf8'),
+    forbiddenCheckoutPattern,
+    'docs/hosted-relay-onboarding-and-pricing-guide.md must not reference unprovisioned checkout domain',
+  );
 
   for (const prosePath of [
     path.join(REPO_ROOT, 'src', 'plan-qualifier.js'),
-    path.join(REPO_ROOT, 'docs', 'hosted-relay-onboarding-and-pricing-guide.md'),
+    guidePath,
   ]) {
     const content = fs.readFileSync(prosePath, 'utf8');
     assert.equal(
@@ -91,7 +106,7 @@ test('Phase 9 artifacts contain zero Stripe checkout URLs, zero em dashes, and z
   );
 });
 
-test('recommendRelayPlan routes to selfHost, team, and org across all qualification triggers', () => {
+test('recommendRelayPlan routes to selfHost, team, org, and enterprise across all qualification triggers', () => {
   const defaultResult = recommendRelayPlan({});
   assert.equal(defaultResult.planId, 'team');
   assert.equal(defaultResult.monthlyPriceUsd, 49);
@@ -114,6 +129,19 @@ test('recommendRelayPlan routes to selfHost, team, and org across all qualificat
   assert.equal(recommendRelayPlan({ retentionDaysRequired: 31 }).planId, 'org');
   assert.equal(recommendRelayPlan({ needsCustomPolicyPacks: true }).planId, 'org');
   assert.equal(recommendRelayPlan({ monthlyApprovalVolume: 5000 }).planId, 'org');
+  assert.equal(recommendRelayPlan({ monthlyApprovalVolume: 100_000 }).planId, 'org');
+
+  // High-volume (> 100,000) or explicit compliance/enterprise triggers route to enterprise
+  const enterpriseHighVol = recommendRelayPlan({ monthlyApprovalVolume: 100_001 });
+  assert.equal(enterpriseHighVol.planId, 'enterprise');
+  assert.equal(enterpriseHighVol.monthlyPriceUsd, 999);
+  assert.equal(enterpriseHighVol.checkoutUrl, LIVE_ENTERPRISE_STRIPE_URL);
+  assert.equal(enterpriseHighVol.plan, RELAY_PLANS.enterprise);
+
+  assert.equal(recommendRelayPlan({ needsComplianceReport: true }).planId, 'enterprise');
+  assert.equal(recommendRelayPlan({ needsCompliance: true }).planId, 'enterprise');
+  assert.equal(recommendRelayPlan({ wantsEnterprise: true }).planId, 'enterprise');
+  assert.equal(recommendRelayPlan({ needsEnterprise: true }).planId, 'enterprise');
 
   // Boundary checks right below Org thresholds remain on Team
   assert.equal(
@@ -133,6 +161,16 @@ test('recommendRelayPlan routes to selfHost, team, and org across all qualificat
   });
   assert.equal(orgPrecedence.planId, 'org');
   assert.equal(orgPrecedence.monthlyPriceUsd, 199);
+
+  // Enterprise triggers take precedence over both org and wantsSelfHosted
+  const enterprisePrecedence = recommendRelayPlan({
+    wantsSelfHosted: true,
+    tenantCount: 5,
+    needsComplianceReport: true,
+  });
+  assert.equal(enterprisePrecedence.planId, 'enterprise');
+  assert.equal(enterprisePrecedence.monthlyPriceUsd, 999);
+  assert.equal(enterprisePrecedence.checkoutUrl, LIVE_ENTERPRISE_STRIPE_URL);
 });
 
 test('recommendRelayPlan safely guards negative, zero, NaN, Infinity, and string inputs', () => {
@@ -157,9 +195,11 @@ test('recommendRelayPlan safely guards negative, zero, NaN, Infinity, and string
     {
       wantsSelfHosted: 'true',
       needsCustomPolicyPacks: 'true',
+      needsComplianceReport: 'true',
+      wantsEnterprise: 'true',
       tenantCount: '5',
       retentionDaysRequired: '90',
-      monthlyApprovalVolume: '25000',
+      monthlyApprovalVolume: '250000',
     },
   ];
 
@@ -202,6 +242,14 @@ test('formatRelayPlanMarkdown renders onboarding next steps and sanitizes untrus
     untrustedMarkdown,
     /https:\/\/github\.com\/randysalars\/agentgate-relay\/issues\/new/,
   );
+
+  // Enterprise plan formatting check
+  const enterpriseMarkdown = formatRelayPlanMarkdown(
+    recommendRelayPlan({ needsComplianceReport: true }),
+  );
+  assert.match(enterpriseMarkdown, /Hosted Enterprise Relay/);
+  assert.match(enterpriseMarkdown, /\$999\/mo/);
+  assert.match(enterpriseMarkdown, /https:\/\/buy\.stripe\.com\/8x23cw7Yg5ud4GM2Lx2Fa0k/);
 
   // Null/undefined input should not throw
   const fallbackMarkdown = formatRelayPlanMarkdown(null);

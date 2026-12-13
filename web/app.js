@@ -8,6 +8,7 @@
     selfHost: 'https://github.com/randysalars/agentgate-relay',
     team: 'https://github.com/randysalars/agentgate-relay/issues/new',
     org: 'https://github.com/randysalars/agentgate-relay/issues/new',
+    enterprise: 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k',
   };
 
   const TTL_SECONDS = 300;
@@ -231,6 +232,7 @@
     const selfHostLink = document.getElementById('cta-selfhost');
     const teamLink = document.getElementById('cta-team');
     const orgLink = document.getElementById('cta-org');
+    const enterpriseLink = document.getElementById('cta-enterprise');
 
     if (selfHostLink) {
       selfHostLink.href = SAAS_CHECKOUT_LINKS.selfHost;
@@ -257,6 +259,17 @@
           'Plan: Hosted Relay — Org ($199/month, up to 100,000 HITL approval tickets/mo)',
           'Estimated Monthly Approval Volume: ',
           'Retention / Compliance Requirements: ',
+        ].join('\n'),
+      },
+      {
+        el: enterpriseLink,
+        url: SAAS_CHECKOUT_LINKS.enterprise,
+        directLabel: 'Subscribe Enterprise Plan ($999/mo)',
+        title: 'Hosted AgentGate Relay — Enterprise ($999/mo) Onboarding',
+        body: [
+          'Plan: Hosted Relay — Enterprise ($999/month, up to 1,000,000 HITL approval tickets/mo)',
+          'Estimated Monthly Approval Volume: ',
+          'Compliance / SOC2 / ISO Requirements: ',
         ].join('\n'),
       },
     ];

@@ -33,11 +33,17 @@ test('web/ static assets enforce strict CSP, zero external dependencies, and saf
   const html = fs.readFileSync(htmlPath, 'utf8');
   assert.doesNotMatch(html, /fonts\.googleapis\.com|cdn\.jsdelivr\.net|unpkg\.com/i);
   assert.doesNotMatch(html, /\son[a-z]+\s*=/i, 'No inline HTML event handlers');
+  assert.match(html, /id="tier-enterprise"/);
+  assert.match(html, /id="cta-enterprise"[^>]*href="https:\/\/buy\.stripe\.com\/8x23cw7Yg5ud4GM2Lx2Fa0k"/);
+  assert.match(html, /\$999\b/);
+  assert.match(html, /1,000,000/);
+  assert.match(html, /GET \/v1\/compliance\/report/);
 
   const js = fs.readFileSync(jsPath, 'utf8');
   assert.doesNotMatch(js, /\.innerHTML\s*=/, 'Never assign innerHTML in web/app.js');
   assert.doesNotMatch(js, /\bdocument\.write\s*\(/, 'Never call document.write in web/app.js');
   assert.doesNotMatch(js, /\bfetch\s*\(/, 'Client simulator must never perform network fetch');
+  assert.match(js, /enterprise:\s*'https:\/\/buy\.stripe\.com\/8x23cw7Yg5ud4GM2Lx2Fa0k'/);
 
   execFileSync(process.execPath, ['--check', jsPath], { stdio: 'pipe' });
 });

@@ -210,11 +210,17 @@ test('Precomputed SHA-256 fingerprint, Slack response_url posting, and callbackU
   assert.equal((await consumeRes.json()).ok, true);
 });
 
-test('web assets do not embed unprovisioned Stripe checkout links or third-party npx agentgate commands', () => {
+test('web assets only embed the provisioned Enterprise Stripe checkout link and zero third-party npx agentgate commands', () => {
+  const provisionedEnterpriseUrl = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
   const html = fs.readFileSync(path.join(REPO_ROOT, 'web', 'index.html'), 'utf8');
   const js = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
-  assert.doesNotMatch(html, /buy\.stripe\.com/i);
-  assert.doesNotMatch(js, /buy\.stripe\.com/i);
+  for (const content of [html, js]) {
+    const matches = content.match(/https?:\/\/buy\.stripe\.com\/[^\s'"`<>)]+/gi) || [];
+    assert.ok(matches.length >= 1, 'Expected live provisioned Enterprise Stripe checkout URL');
+    for (const url of matches) {
+      assert.equal(url, provisionedEnterpriseUrl);
+    }
+  }
   assert.doesNotMatch(html, /\bnpx\s+agentgate\b/);
   assert.doesNotMatch(html, /agentgate-relay\.randy-232\.workers\.dev\/v1\/approvals/);
 });

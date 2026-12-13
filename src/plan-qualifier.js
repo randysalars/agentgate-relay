@@ -1,10 +1,11 @@
 /**
  * Zero-dependency buyer plan qualifier and Markdown summary formatter
- * for agentgate-relay (Self-Hosted MIT, Hosted Team, and Hosted Org).
+ * for agentgate-relay (Self-Hosted MIT, Hosted Team, Hosted Org, and Hosted Enterprise).
  */
 
 const GITHUB_REPO_URL = 'https://github.com/randysalars/agentgate-relay';
 const EARLY_ACCESS_ISSUE_URL = 'https://github.com/randysalars/agentgate-relay/issues/new';
+const ENTERPRISE_CHECKOUT_URL = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
 
 /**
  * Commercial and self-hosted plans aligned with web/app.js SAAS_CHECKOUT_LINKS and README.md.
@@ -57,6 +58,24 @@ export const RELAY_PLANS = Object.freeze({
       'Up to 100,000 HITL approval tickets per month',
       'Multi-tenant routing with isolated per-tenant storage and Slack webhooks',
       '90-day tamper-evident SHA-256 audit exports via GET /v1/ledger?format=jsonl',
+      'Priority onboarding and custom firewall policy packs',
+    ]),
+  }),
+  enterprise: Object.freeze({
+    id: 'enterprise',
+    name: 'Hosted Enterprise Relay',
+    monthlyPriceUsd: 999,
+    priceLabel: '$999/mo',
+    checkoutUrl: ENTERPRISE_CHECKOUT_URL,
+    monthlyTicketLimit: 1_000_000,
+    retentionDays: 365,
+    complianceReport: true,
+    summary:
+      '1,000,000 tickets/mo, SOC2/ISO GET /v1/compliance/report verifiable JSON + Markdown export, dedicated SHA-256 hash-chained ledger, and priority onboarding.',
+    features: Object.freeze([
+      'Up to 1,000,000 HITL approval tickets per month',
+      'SOC2/ISO GET /v1/compliance/report verifiable JSON + Markdown export',
+      'Dedicated SHA-256 hash-chained ledger and isolated tenant storage',
       'Priority onboarding and custom firewall policy packs',
     ]),
   }),
@@ -113,10 +132,13 @@ function sanitizeHttpsUrl(candidate, fallbackUrl) {
  * Recommend an agentgate-relay plan from buyer qualification signals.
  *
  * Precedence:
- * 1. org when tenantCount > 1, retentionDaysRequired > 30, needsCustomPolicyPacks === true,
- *    or monthlyApprovalVolume >= 5000.
- * 2. selfHost when wantsSelfHosted === true.
- * 3. team ($49/mo) otherwise.
+ * 1. enterprise ($999/mo) when monthlyApprovalVolume > 100_000,
+ *    needsComplianceReport === true, needsCompliance === true,
+ *    wantsEnterprise === true, or needsEnterprise === true.
+ * 2. org ($199/mo) when tenantCount > 1, retentionDaysRequired > 30,
+ *    needsCustomPolicyPacks === true, or monthlyApprovalVolume >= 5000.
+ * 3. selfHost ($0) when wantsSelfHosted === true.
+ * 4. team ($49/mo) otherwise.
  */
 export function recommendRelayPlan(signals = {}) {
   const safeSignals =
@@ -124,9 +146,24 @@ export function recommendRelayPlan(signals = {}) {
 
   const wantsSelfHosted = safeSignals.wantsSelfHosted === true;
   const needsCustomPolicyPacks = safeSignals.needsCustomPolicyPacks === true;
+  const needsComplianceReport =
+    safeSignals.needsComplianceReport === true || safeSignals.needsCompliance === true;
+  const wantsEnterprise =
+    safeSignals.wantsEnterprise === true || safeSignals.needsEnterprise === true;
   const tenantCount = clampNonNegativeFiniteNumber(safeSignals.tenantCount);
   const retentionDaysRequired = clampNonNegativeFiniteNumber(safeSignals.retentionDaysRequired);
   const monthlyApprovalVolume = clampNonNegativeFiniteNumber(safeSignals.monthlyApprovalVolume);
+
+  const enterpriseTriggers = [];
+  if (monthlyApprovalVolume > 100_000) {
+    enterpriseTriggers.push(`${monthlyApprovalVolume} monthly approvals (> 100,000)`);
+  }
+  if (needsComplianceReport) {
+    enterpriseTriggers.push('SOC2/ISO compliance report export (GET /v1/compliance/report)');
+  }
+  if (wantsEnterprise) {
+    enterpriseTriggers.push('dedicated enterprise ledger and priority onboarding');
+  }
 
   const orgTriggers = [];
   if (tenantCount > 1) {
@@ -138,7 +175,7 @@ export function recommendRelayPlan(signals = {}) {
   if (needsCustomPolicyPacks) {
     orgTriggers.push('custom policy packs');
   }
-  if (monthlyApprovalVolume >= 5000) {
+  if (monthlyApprovalVolume >= 5000 && monthlyApprovalVolume <= 100_000) {
     orgTriggers.push(`${monthlyApprovalVolume} monthly approvals (>= 5,000)`);
   }
 
@@ -146,7 +183,10 @@ export function recommendRelayPlan(signals = {}) {
   let rationale =
     'Single-tenant managed relay fit within 30-day ledger retention and under 5,000 monthly approvals.';
 
-  if (orgTriggers.length > 0) {
+  if (enterpriseTriggers.length > 0) {
+    planId = 'enterprise';
+    rationale = `Requires Hosted Enterprise Relay due to ${enterpriseTriggers.join(', ')}.`;
+  } else if (orgTriggers.length > 0) {
     planId = 'org';
     rationale = `Requires Hosted Org Relay due to ${orgTriggers.join(', ')}.`;
   } else if (wantsSelfHosted) {

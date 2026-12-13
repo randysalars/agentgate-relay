@@ -257,6 +257,7 @@ a:hover {
 .section-sub code,
 .panel-sub code,
 .field-hint code,
+.tier-list code,
 .formula-note code,
 .footer-text code,
 .notfound-copy code {
@@ -266,6 +267,7 @@ a:hover {
   border-radius: 4px;
   border: 1px solid var(--border);
   font-size: 0.84em;
+  overflow-wrap: anywhere;
 }
 
 .hero-actions {
@@ -1080,7 +1082,7 @@ a:hover {
 /* Pricing / Plans */
 .services-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
 }
 
@@ -1230,11 +1232,16 @@ a:hover {
 }
 
 /* Responsive Breakpoints */
+@media (max-width: 1180px) {
+  .services-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1024px) {
   .intro-banner,
   .two-col-grid,
-  .quickstart-grid,
-  .services-grid {
+  .quickstart-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -1244,6 +1251,7 @@ a:hover {
     padding-inline: 0.9rem;
   }
 
+  .services-grid,
   .lifecycle-strip,
   .input-row-2,
   .slack-fields {
