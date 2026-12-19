@@ -214,7 +214,9 @@ test('Precomputed SHA-256 fingerprint, Slack response_url posting, and callbackU
 test('web assets only embed provisioned Stripe checkout links and zero third-party npx agentgate commands', () => {
   const provisionedUrls = new Set([
     'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f',
+    'https://buy.stripe.com/8x2dRa92ke0J1uAdqb2Fa0l',
     'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g',
+    'https://buy.stripe.com/14AfZi3I0e0J4GM3PB2Fa0m',
     'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k',
   ]);
   const html = fs.readFileSync(path.join(REPO_ROOT, 'web', 'index.html'), 'utf8');

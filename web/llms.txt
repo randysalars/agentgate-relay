@@ -3,26 +3,29 @@
 > Zero-dependency Cloudflare Workers Human-in-the-Loop (HITL) Slack Approval Relay for agentgate-cli.
 
 ## Live Endpoints
-- Simulator & Pricing: https://agentgate-relay.randy-232.workers.dev/
-- Self-Serve Post-Checkout Token Claim: https://agentgate-relay.randy-232.workers.dev/v1/claim
-- Health Check: https://agentgate-relay.randy-232.workers.dev/health
+- Branded Production Domain: https://relay.salars.net/
+- Self-Serve Post-Checkout Token Claim: https://relay.salars.net/v1/claim
+- Health Check: https://relay.salars.net/health
+- Workers Mirror: https://agentgate-relay.randy-232.workers.dev/
 - GitHub Repository (MIT): https://github.com/randysalars/agentgate-relay
 
-## Paid Hosted Plans (Stripe Checkout)
+## Paid Hosted Plans (Live Stripe Checkout)
 - Self-Hosted (MIT): $0 forever (deploy on your own Cloudflare Workers with Durable Objects)
-- Hosted Relay — Team ($49/mo, 10,000 tickets/mo, 30-day ledger): https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f
-- Hosted Relay — Org ($199/mo, 100,000 tickets/mo, 90-day ledger): https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g
+- Hosted Relay — Team Monthly ($49/mo, 10,000 tickets/mo, 30-day ledger): https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f
+- Hosted Relay — Team Annual ($490/yr, 2 months free): https://buy.stripe.com/8x2dRa92ke0J1uAdqb2Fa0l
+- Hosted Relay — Org Monthly ($199/mo, 100,000 tickets/mo, 90-day ledger): https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g
+- Hosted Relay — Org Annual ($1,990/yr, 2 months free): https://buy.stripe.com/14AfZi3I0e0J4GM3PB2Fa0m
 - Hosted Relay — Enterprise ($999/mo, 1,000,000 tickets/mo, SOC2/ISO compliance report): https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k
 
 ## Quickstart with agentgate-cli
 1. Subscribe to a Hosted Plan or deploy self-hosted with `npx wrangler deploy -c wrangler.production.jsonc`.
-2. Claim your single-use API token at `/claim` (or `POST /v1/billing/claim`).
+2. Claim your single-use API token at `https://relay.salars.net/v1/claim` (or `POST /v1/billing/claim`).
 3. Connect `agentgate-cli`:
    `export RELAY_API_TOKEN="agr_..."`
-   `npx git+https://github.com/randysalars/agentgate-cli.git proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --approval-relay https://agentgate-relay.randy-232.workers.dev --approval-relay-token-env RELAY_API_TOKEN`
+   `npx git+https://github.com/randysalars/agentgate-cli.git proxy --mode http --upstream-url http://127.0.0.1:3000/mcp --approval-relay https://relay.salars.net --approval-relay-token-env RELAY_API_TOKEN`
 
 ## Companion Agent-Ops Suite
-- AgentOps Kit Hub: https://agentops-kit.randy-232.workers.dev/llms.txt
-- AgentGate CLI: https://agentgate-audit.randy-232.workers.dev/llms.txt
-- MCPCheck CLI: https://mcpcheck-audit.randy-232.workers.dev/
-- SwarmTrace CLI: https://swarmtrace-audit.randy-232.workers.dev/
+- AgentOps Kit Hub: https://agentops.salars.net/llms.txt
+- AgentGate CLI: https://agentgate.salars.net/llms.txt
+- MCPCheck CLI: https://mcpcheck.salars.net/llms.txt
+- SwarmTrace CLI: https://swarmtrace.salars.net/llms.txt

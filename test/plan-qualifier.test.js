@@ -30,11 +30,15 @@ function extractWebSaasCheckoutLinks() {
 }
 
 const LIVE_TEAM_STRIPE_URL = 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f';
+const LIVE_TEAM_ANNUAL_STRIPE_URL = 'https://buy.stripe.com/8x2dRa92ke0J1uAdqb2Fa0l';
 const LIVE_ORG_STRIPE_URL = 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g';
+const LIVE_ORG_ANNUAL_STRIPE_URL = 'https://buy.stripe.com/14AfZi3I0e0J4GM3PB2Fa0m';
 const LIVE_ENTERPRISE_STRIPE_URL = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
 const PROVISIONED_STRIPE_URLS = new Set([
   LIVE_TEAM_STRIPE_URL,
+  LIVE_TEAM_ANNUAL_STRIPE_URL,
   LIVE_ORG_STRIPE_URL,
+  LIVE_ORG_ANNUAL_STRIPE_URL,
   LIVE_ENTERPRISE_STRIPE_URL,
 ]);
 
