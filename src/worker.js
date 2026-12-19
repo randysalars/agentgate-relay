@@ -115,7 +115,7 @@ npx git+https://github.com/randysalars/agentgate-cli.git proxy \\
     <h1>Claim Your Hosted Relay API Token</h1>
     ${statusBanner}
     ${claimedSection}
-    <p><a href="/">Back to AgentGate Relay</a> · <a href="https://agentops-kit.randy-232.workers.dev" rel="noopener noreferrer">AgentOps Kit Hub</a></p>
+    <p><a href="/">Back to AgentGate Relay</a> · <a href="https://agentops.salars.net" rel="noopener noreferrer">AgentOps Kit Hub</a></p>
   </main>
 </body>
 </html>`;

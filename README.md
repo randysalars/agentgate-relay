@@ -6,7 +6,7 @@ Routes high-risk AI agent and MCP tool calls to Slack Block Kit interactive appr
 
 ## Live Demo
 
-- **Interactive Slack HITL Approval Simulator (Zero-Data-Leaving-Browser):** `https://agentgate-relay.randy-232.workers.dev`
+- **Interactive Slack HITL Approval Simulator & Hosted Plans:** `https://relay.salars.net`
 - **Part of the Agent-Ops Suite:** [`agentops-kit`](https://github.com/randysalars/agentops-kit) | [`agentgate-cli`](https://github.com/randysalars/agentgate-cli) | [`swarmtrace-cli`](https://github.com/randysalars/swarmtrace-cli) | [`mcpcheck-cli`](https://github.com/randysalars/mcpcheck-cli)
 
 ## Security Architecture
