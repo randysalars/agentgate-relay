@@ -11,6 +11,7 @@ import {
   sha256Hex,
   validateHttpsWebhookUrl,
 } from '../src/security.js';
+import { MemoryApprovalStore } from '../src/store.js';
 import { createRelayApp } from '../src/worker.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -210,17 +211,81 @@ test('Precomputed SHA-256 fingerprint, Slack response_url posting, and callbackU
   assert.equal((await consumeRes.json()).ok, true);
 });
 
-test('web assets only embed the provisioned Enterprise Stripe checkout link and zero third-party npx agentgate commands', () => {
-  const provisionedEnterpriseUrl = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
+test('web assets only embed provisioned Stripe checkout links and zero third-party npx agentgate commands', () => {
+  const provisionedUrls = new Set([
+    'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f',
+    'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g',
+    'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k',
+  ]);
   const html = fs.readFileSync(path.join(REPO_ROOT, 'web', 'index.html'), 'utf8');
   const js = fs.readFileSync(path.join(REPO_ROOT, 'web', 'app.js'), 'utf8');
   for (const content of [html, js]) {
     const matches = content.match(/https?:\/\/buy\.stripe\.com\/[^\s'"`<>)]+/gi) || [];
-    assert.ok(matches.length >= 1, 'Expected live provisioned Enterprise Stripe checkout URL');
+    assert.ok(matches.length >= 3, 'Expected live provisioned Team, Org, and Enterprise Stripe checkout URLs');
     for (const url of matches) {
-      assert.equal(url, provisionedEnterpriseUrl);
+      assert.ok(provisionedUrls.has(url), `Unexpected Stripe URL: ${url}`);
     }
   }
   assert.doesNotMatch(html, /\bnpx\s+agentgate\b/);
   assert.doesNotMatch(html, /agentgate-relay\.randy-232\.workers\.dev\/v1\/approvals/);
+});
+
+test('/claim renders strict CSP HTML form, fails closed (503) when unconfigured, and redeems single-use token', async () => {
+  const store = new MemoryApprovalStore();
+  const app = createRelayApp({ store });
+
+  const getRes = await app.fetch(
+    new Request('https://relay.example/claim?session_id=%3Cscript%3Ealert(1)%3C/script%3E'),
+    {},
+  );
+  assert.equal(getRes.status, 200);
+  assert.match(getRes.headers.get('content-security-policy') || '', /default-src 'none'/);
+  assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
+  assert.equal(getRes.headers.get('cache-control'), 'no-store');
+  const getBody = await getRes.text();
+  assert.doesNotMatch(getBody, /<script>alert\(1\)<\/script>/);
+  assert.match(getBody, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const unconfiguredPost = await app.fetch(
+    new Request('https://relay.example/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'sessionId=cs_1&email=team%40example.com',
+    }),
+    {},
+  );
+  assert.equal(unconfiguredPost.status, 503);
+
+  await store.storePendingClaim({
+    sessionId: 'cs_live_team_001',
+    email: 'team@example.com',
+    tenantId: 'org_team01',
+    apiToken: 'agr_111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000',
+    plan: 'team',
+    monthlyLimit: 10_000,
+  });
+
+  const claimPost = await app.fetch(
+    new Request('https://relay.example/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'sessionId=cs_live_team_001&email=team%40example.com',
+    }),
+    { STRIPE_WEBHOOK_SECRET: 'whsec_test_secret' },
+  );
+  assert.equal(claimPost.status, 200);
+  const claimHtml = await claimPost.text();
+  assert.match(claimHtml, /org_team01/);
+  assert.match(claimHtml, /agr_111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000/);
+
+  // Single-use claim cannot be replayed
+  const replayPost = await app.fetch(
+    new Request('https://relay.example/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'sessionId=cs_live_team_001&email=team%40example.com',
+    }),
+    { STRIPE_WEBHOOK_SECRET: 'whsec_test_secret' },
+  );
+  assert.equal(replayPost.status, 410);
 });

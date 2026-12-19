@@ -29,7 +29,14 @@ function extractWebSaasCheckoutLinks() {
   return links;
 }
 
+const LIVE_TEAM_STRIPE_URL = 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f';
+const LIVE_ORG_STRIPE_URL = 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g';
 const LIVE_ENTERPRISE_STRIPE_URL = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
+const PROVISIONED_STRIPE_URLS = new Set([
+  LIVE_TEAM_STRIPE_URL,
+  LIVE_ORG_STRIPE_URL,
+  LIVE_ENTERPRISE_STRIPE_URL,
+]);
 
 test('RELAY_PLANS maintains exact URL parity with web/app.js SAAS_CHECKOUT_LINKS', () => {
   const webLinks = extractWebSaasCheckoutLinks();
@@ -38,6 +45,8 @@ test('RELAY_PLANS maintains exact URL parity with web/app.js SAAS_CHECKOUT_LINKS
   assert.equal(RELAY_PLANS.team.checkoutUrl, webLinks.team);
   assert.equal(RELAY_PLANS.org.checkoutUrl, webLinks.org);
   assert.equal(RELAY_PLANS.enterprise.checkoutUrl, webLinks.enterprise);
+  assert.equal(RELAY_PLANS.team.checkoutUrl, LIVE_TEAM_STRIPE_URL);
+  assert.equal(RELAY_PLANS.org.checkoutUrl, LIVE_ORG_STRIPE_URL);
   assert.equal(RELAY_PLANS.enterprise.checkoutUrl, LIVE_ENTERPRISE_STRIPE_URL);
 
   assert.equal(RELAY_PLANS.selfHost.monthlyPriceUsd, 0);
@@ -64,21 +73,20 @@ test('Phase 9 artifacts contain zero unprovisioned Stripe checkout URLs, zero em
     const content = fs.readFileSync(filePath, 'utf8');
     const matches = content.match(stripeDomainPattern) || [];
     for (const url of matches) {
-      assert.equal(
-        url,
-        LIVE_ENTERPRISE_STRIPE_URL,
-        `${path.relative(REPO_ROOT, filePath)} must only reference provisioned Enterprise Stripe URL`,
+      assert.ok(
+        PROVISIONED_STRIPE_URLS.has(url),
+        `${path.relative(REPO_ROOT, filePath)} must only reference provisioned Stripe URLs, got ${url}`,
       );
     }
   }
 
-  const forbiddenCheckoutPattern = new RegExp(['buy', 'stripe', 'com'].join('\\.'), 'i');
   const guidePath = path.join(REPO_ROOT, 'docs', 'hosted-relay-onboarding-and-pricing-guide.md');
-  assert.doesNotMatch(
-    fs.readFileSync(guidePath, 'utf8'),
-    forbiddenCheckoutPattern,
-    'docs/hosted-relay-onboarding-and-pricing-guide.md must not reference unprovisioned checkout domain',
-  );
+  for (const url of fs.readFileSync(guidePath, 'utf8').match(stripeDomainPattern) || []) {
+    assert.ok(
+      PROVISIONED_STRIPE_URLS.has(url),
+      `docs/hosted-relay-onboarding-and-pricing-guide.md must only reference provisioned Stripe URLs, got ${url}`,
+    );
+  }
 
   for (const prosePath of [
     path.join(REPO_ROOT, 'src', 'plan-qualifier.js'),
@@ -98,7 +106,12 @@ test('Phase 9 artifacts contain zero unprovisioned Stripe checkout URLs, zero em
   }
 
   const readmeContent = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
-  assert.doesNotMatch(readmeContent, forbiddenCheckoutPattern);
+  for (const url of readmeContent.match(stripeDomainPattern) || []) {
+    assert.ok(
+      PROVISIONED_STRIPE_URLS.has(url),
+      `README.md must only reference provisioned Stripe URLs, got ${url}`,
+    );
+  }
   assert.match(
     readmeContent,
     /docs\/hosted-relay-onboarding-and-pricing-guide\.md/,
@@ -216,7 +229,7 @@ test('formatRelayPlanMarkdown renders onboarding next steps and sanitizes untrus
   const cleanMarkdown = formatRelayPlanMarkdown(cleanResult);
   assert.match(cleanMarkdown, /Hosted Org Relay/);
   assert.match(cleanMarkdown, /\$199\/mo/);
-  assert.match(cleanMarkdown, /https:\/\/github\.com\/randysalars\/agentgate-relay\/issues\/new/);
+  assert.match(cleanMarkdown, /https:\/\/buy\.stripe\.com\/8x28wQ6Uc09Tehm1Ht2Fa0g/);
   assert.match(
     cleanMarkdown,
     /proxy --mode http --upstream-url http:\/\/127\.0\.0\.1:3000\/mcp --approval-relay https:\/\/your-agentgate-relay\.workers\.dev --approval-relay-token-env RELAY_API_TOKEN/,
@@ -240,7 +253,7 @@ test('formatRelayPlanMarkdown renders onboarding next steps and sanitizes untrus
   assert.match(untrustedMarkdown, /\\\|/);
   assert.match(
     untrustedMarkdown,
-    /https:\/\/github\.com\/randysalars\/agentgate-relay\/issues\/new/,
+    /https:\/\/buy\.stripe\.com\/14AeVe92kf4Nehmcm72Fa0f/,
   );
 
   // Enterprise plan formatting check

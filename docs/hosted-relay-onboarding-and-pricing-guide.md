@@ -4,13 +4,14 @@ This guide covers buyer qualification, `v0.2.0` deployment controls, Slack HMAC 
 
 ## Plan Comparison and Buyer Qualification
 
-All commercial tiers use GitHub Early Access intake while open-core deployments run free under the MIT license.
+Hosted Team, Org, and Enterprise tiers use live Stripe Checkout with self-serve single-use token claiming at `/v1/claim`, while open-core deployments run free under the MIT license.
 
 | Tier | Monthly Price | Ticket Quota | Ledger Retention | Best Fit | Onboarding Link |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **MIT Self-Hosted** | `$0` | Unlimited (self-managed) | Self-managed | Teams running inside their own Cloudflare account | `https://github.com/randysalars/agentgate-relay` |
-| **Hosted Team Relay** | `$49/mo` | Up to 10,000 / mo | 30 days | Single-tenant teams needing managed Slack HITL routing | `https://github.com/randysalars/agentgate-relay/issues/new` |
-| **Hosted Org Relay** | `$199/mo` | Up to 100,000 / mo | 90 days | Multi-tenant orgs, high volume, or custom policy packs | `https://github.com/randysalars/agentgate-relay/issues/new` |
+| **Hosted Team Relay** | `$49/mo` | Up to 10,000 / mo | 30 days | Single-tenant teams needing managed Slack HITL routing | `https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f` |
+| **Hosted Org Relay** | `$199/mo` | Up to 100,000 / mo | 90 days | Multi-tenant orgs, high volume, or custom policy packs | `https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g` |
+| **Hosted Enterprise Relay** | `$999/mo` | Up to 1,000,000 / mo | 365 days | Regulated enterprises needing SOC2/ISO compliance reports | `https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k` |
 
 ### Programmatic Plan Qualification (`src/plan-qualifier.js`)
 
@@ -72,7 +73,7 @@ curl -fsS \
 
 1. **Deploy or request access:**
    - Self-hosted: clone `https://github.com/randysalars/agentgate-relay`, set `RELAY_API_TOKEN`, `SLACK_SIGNING_SECRET`, and `SLACK_WEBHOOK_URL` via `wrangler secret put`, and deploy with `npx wrangler deploy -c wrangler.production.jsonc`.
-   - Managed Team or Org: open an early-access request at `https://github.com/randysalars/agentgate-relay/issues/new`.
+   - Managed Team ($49/mo), Org ($199/mo), or Enterprise ($999/mo): subscribe via Stripe Checkout on `https://agentgate-relay.randy-232.workers.dev/#pricing`, then claim your single-use API token at `https://agentgate-relay.randy-232.workers.dev/v1/claim`.
 2. **Connect `agentgate proxy`:**
    ```bash
    npx git+https://github.com/randysalars/agentgate-cli.git proxy \

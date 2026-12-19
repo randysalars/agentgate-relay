@@ -33,11 +33,93 @@ import { KvApprovalStore, MemoryApprovalStore } from './store.js';
 export { TenantApprovalDurableObject };
 
 const SECURITY_HEADERS = Object.freeze({
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
 });
+
+const CLAIM_HTML_CSP =
+  "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function htmlClaimResponse(htmlBody, status = 200) {
+  return new Response(htmlBody, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': CLAIM_HTML_CSP,
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+function renderClaimPage({ origin, sessionId = '', email = '', error = '', claimed = null }) {
+  const safeSession = escapeHtml(sessionId);
+  const safeEmail = escapeHtml(email);
+  const safeOrigin = escapeHtml(origin);
+  const statusBanner = error
+    ? `<p class="notice" role="alert"><strong>Claim unavailable:</strong> ${escapeHtml(error)}</p>`
+    : '';
+  const claimedSection = claimed
+    ? `<section class="panel-card" aria-labelledby="claimed-heading">
+        <h2 id="claimed-heading">Your Single-Use Relay Credentials</h2>
+        <p><strong>Copy this API token now.</strong> It has been wiped from server memory and cannot be retrieved again.</p>
+        <ul>
+          <li><strong>Tenant ID:</strong> <code>${escapeHtml(claimed.tenantId)}</code></li>
+          <li><strong>Plan:</strong> <code>${escapeHtml(claimed.plan)}</code> (${escapeHtml(claimed.monthlyLimit)} tickets/month)</li>
+          <li><strong>API Token:</strong> <code>${escapeHtml(claimed.apiToken)}</code></li>
+        </ul>
+        <pre><code>export RELAY_API_TOKEN="${escapeHtml(claimed.apiToken)}"
+npx git+https://github.com/randysalars/agentgate-cli.git proxy \\
+  --mode http \\
+  --upstream-url http://127.0.0.1:3000/mcp \\
+  --approval-relay ${safeOrigin} \\
+  --approval-relay-token-env RELAY_API_TOKEN</code></pre>
+      </section>`
+    : `<section class="panel-card" aria-labelledby="claim-form-heading">
+        <h2 id="claim-form-heading">Redeem Your Post-Checkout API Token</h2>
+        <p>Enter the Stripe Checkout Session ID from your confirmation redirect and the billing email used at checkout. Your token is delivered once and wiped immediately.</p>
+        <form method="post" action="/v1/claim" class="form-stack">
+          <label>Stripe Checkout Session ID<br>
+            <input type="text" name="sessionId" required maxlength="256" placeholder="cs_live_..." value="${safeSession}" autocomplete="off">
+          </label>
+          <label>Billing Email<br>
+            <input type="email" name="email" required maxlength="254" placeholder="you@company.com" value="${safeEmail}" autocomplete="email">
+          </label>
+          <button type="submit" class="btn btn-primary">Claim Single-Use API Token</button>
+        </form>
+      </section>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claim Relay API Token | AgentGate Relay</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="container main-layout">
+    <p class="eyebrow">HOSTED AGENTGATE RELAY · SELF-SERVE ONBOARDING</p>
+    <h1>Claim Your Hosted Relay API Token</h1>
+    ${statusBanner}
+    ${claimedSection}
+    <p><a href="/">Back to AgentGate Relay</a> · <a href="https://agentops-kit.randy-232.workers.dev" rel="noopener noreferrer">AgentOps Kit Hub</a></p>
+  </main>
+</body>
+</html>`;
+}
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -235,6 +317,74 @@ export function createRelayApp({
             service: 'agentgate-relay',
             version: '0.2.0',
           });
+        }
+
+        // Self-serve post-checkout HTML token claim page (zero JS, strict CSP, fail-closed when unconfigured)
+        if ((method === 'GET' || method === 'POST') && (pathname === '/v1/claim' || pathname === '/claim')) {
+          const nowMs = nowFn();
+          const clientIp = extractClientIp(request);
+          const ipLimit = limiter.check(`ip:${clientIp}`, nowMs);
+          if (!ipLimit.allowed) {
+            return htmlClaimResponse(
+              renderClaimPage({
+                origin: url.origin,
+                error: 'Rate limit exceeded. Please wait a moment and try again.',
+              }),
+              429,
+            );
+          }
+
+          if (method === 'GET') {
+            const sessionId = (url.searchParams.get('session_id') || '').trim();
+            const configured =
+              typeof env?.STRIPE_WEBHOOK_SECRET === 'string' &&
+              env.STRIPE_WEBHOOK_SECRET.trim().length > 0;
+            return htmlClaimResponse(
+              renderClaimPage({
+                origin: url.origin,
+                sessionId,
+                error: configured
+                  ? ''
+                  : 'Hosted billing webhook is not active on this Worker yet. Complete Stripe webhook configuration or open a GitHub issue for manual provisioning.',
+              }),
+              200,
+            );
+          }
+
+          if (typeof env?.STRIPE_WEBHOOK_SECRET !== 'string' || env.STRIPE_WEBHOOK_SECRET.trim().length === 0) {
+            return htmlClaimResponse(
+              renderClaimPage({
+                origin: url.origin,
+                error: 'Billing claim endpoint not configured on this deployment.',
+              }),
+              503,
+            );
+          }
+
+          const rawForm = await readBoundedText(request, 8192);
+          const form = new URLSearchParams(rawForm);
+          const sessionId = (form.get('sessionId') || '').trim();
+          const email = (form.get('email') || '').trim();
+          const activeStore = resolveStore(env);
+          const result = await activeStore.redeemPendingClaim({ sessionId, email });
+          if (!result.ok) {
+            return htmlClaimResponse(
+              renderClaimPage({
+                origin: url.origin,
+                sessionId,
+                email,
+                error: result.error,
+              }),
+              result.status,
+            );
+          }
+          return htmlClaimResponse(
+            renderClaimPage({
+              origin: url.origin,
+              claimed: result,
+            }),
+            200,
+          );
         }
 
         // Protected API surface

@@ -85,8 +85,9 @@ The `Deploy AgentGate Relay to Cloudflare Workers` GitHub Actions workflow (`.gi
 ## Plans & Support
 
 - **MIT Self-Hosted:** Free open-core codebase. Deploy directly to your own Cloudflare account.
-- **Hosted Team Relay ($49/mo):** Managed Cloudflare Edge relay, KV persistence, Slack Block Kit routing, 30-day hash-chained ledger retention, and email onboarding.
-- **Hosted Org Relay ($199/mo):** Multi-tenant routing, 90-day tamper-evident audit exports, priority onboarding, and custom policy packs.
+- **Hosted Team Relay ($49/mo):** Managed Cloudflare Edge relay, Durable Object persistence, Slack Block Kit routing, 30-day hash-chained ledger retention, and self-serve `/v1/claim` token onboarding ([Subscribe via Stripe](https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f)).
+- **Hosted Org Relay ($199/mo):** Multi-tenant routing, 90-day tamper-evident audit exports, priority onboarding, and custom policy packs ([Subscribe via Stripe](https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g)).
+- **Hosted Enterprise Relay ($999/mo):** Up to 1,000,000 tickets/mo, SOC2/ISO compliance report exports (`GET /v1/compliance/report`), dedicated hash-chained ledger, and priority onboarding ([Subscribe via Stripe](https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k)).
 - **Onboarding & Pricing Guide:** See [docs/hosted-relay-onboarding-and-pricing-guide.md](docs/hosted-relay-onboarding-and-pricing-guide.md) for plan qualification, Slack HMAC setup, and compliance ledger exports.
 
 ## License

@@ -23,7 +23,7 @@ jobs:
         run: npm run check
       - name: Run AgentGate audit
         if: matrix.node-version == 22
-        uses: randysalars/agentgate-cli@v0.2.0
+        uses: randysalars/agentgate-cli@v0.2.3
         with:
           target-dir: .
           fail-on: high

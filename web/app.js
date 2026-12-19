@@ -1,13 +1,11 @@
 'use strict';
 
 (() => {
-  // Configurable SaaS checkout / early-access endpoints.
-  // Replace 'team' or 'org' with a live Stripe Payment Link or Polar checkout URL
-  // to route commercial plans directly to hosted checkout.
+  // Verified live Stripe Payment Links for hosted SaaS tiers.
   const SAAS_CHECKOUT_LINKS = {
     selfHost: 'https://github.com/randysalars/agentgate-relay',
-    team: 'https://github.com/randysalars/agentgate-relay/issues/new',
-    org: 'https://github.com/randysalars/agentgate-relay/issues/new',
+    team: 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f',
+    org: 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g',
     enterprise: 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k',
   };
 

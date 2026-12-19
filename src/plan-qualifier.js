@@ -4,7 +4,8 @@
  */
 
 const GITHUB_REPO_URL = 'https://github.com/randysalars/agentgate-relay';
-const EARLY_ACCESS_ISSUE_URL = 'https://github.com/randysalars/agentgate-relay/issues/new';
+const TEAM_CHECKOUT_URL = 'https://buy.stripe.com/14AeVe92kf4Nehmcm72Fa0f';
+const ORG_CHECKOUT_URL = 'https://buy.stripe.com/8x28wQ6Uc09Tehm1Ht2Fa0g';
 const ENTERPRISE_CHECKOUT_URL = 'https://buy.stripe.com/8x23cw7Yg5ud4GM2Lx2Fa0k';
 
 /**
@@ -32,7 +33,7 @@ export const RELAY_PLANS = Object.freeze({
     name: 'Hosted Team Relay',
     monthlyPriceUsd: 49,
     priceLabel: '$49/mo',
-    checkoutUrl: EARLY_ACCESS_ISSUE_URL,
+    checkoutUrl: TEAM_CHECKOUT_URL,
     monthlyTicketLimit: 10_000,
     retentionDays: 30,
     summary:
@@ -49,7 +50,7 @@ export const RELAY_PLANS = Object.freeze({
     name: 'Hosted Org Relay',
     monthlyPriceUsd: 199,
     priceLabel: '$199/mo',
-    checkoutUrl: EARLY_ACCESS_ISSUE_URL,
+    checkoutUrl: ORG_CHECKOUT_URL,
     monthlyTicketLimit: 100_000,
     retentionDays: 90,
     summary:
